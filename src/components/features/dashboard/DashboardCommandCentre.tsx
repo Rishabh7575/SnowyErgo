@@ -151,9 +151,12 @@ export function DashboardCommandCentre({
       header: "Train ID",
       sortValue: (r) => r.trainNumber,
       render: (r) => (
-        <span className="font-mono text-xs font-semibold text-[#53B8E8]">
+        <Link
+          href={`/trains/${encodeURIComponent(r.trainId)}`}
+          className="font-mono text-xs font-semibold text-[#53B8E8] hover:underline"
+        >
           {r.trainNumber}
-        </span>
+        </Link>
       ),
     },
     {
@@ -162,7 +165,12 @@ export function DashboardCommandCentre({
       sortValue: (r) => r.trainName,
       render: (r) => (
         <div className="min-w-[180px]">
-          <p className="font-medium text-[#F1F5F9]">{r.trainName}</p>
+          <Link
+            href={`/trains/${encodeURIComponent(r.trainId)}`}
+            className="font-medium text-[#F1F5F9] hover:text-[#00C2A8]"
+          >
+            {r.trainName}
+          </Link>
           <p className="text-[11px] text-[#94A3B8]">
             {r.trainType} • Dest {r.destinationCode}
           </p>
