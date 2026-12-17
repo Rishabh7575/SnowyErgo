@@ -2,7 +2,7 @@
 
 FogRoute is a railway journey intelligence and connection-recovery platform built with Next.js App Router, TypeScript, Tailwind CSS, Recharts, React Leaflet, and AWS Serverless services (AWS Amplify, Amazon DynamoDB, Amazon EventBridge, and AWS Lambda).
 
-> **Note:** Phase 0 establishes the project foundation, strict TypeScript configuration, environment validation, server-only AWS config, reusable API response/error helpers, Vitest test suite, and SSR-safe Leaflet setup. Domain engines, UI modules, and AWS SAM provisioning follow in subsequent phases.
+> **Note:** Phase 0 and Phase 1 establish the project foundation, domain models, curated Northern/Eastern India winter rail dataset, `TrainDataProvider` abstraction, and pure Connection Risk & Alternative Route Recovery engines. See [docs/INTELLIGENCE_ARCHITECTURE.md](docs/INTELLIGENCE_ARCHITECTURE.md) for mathematical scoring details, assumptions, and live API migration notes.
 
 ## Tech Stack
 

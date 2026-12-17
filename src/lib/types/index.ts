@@ -1,16 +1,5 @@
-export type {
-  AlertNotification,
-  CorridorRef,
-  DataSourceKind,
-  FogSeverity,
-  FogTelemetrySnapshot,
-  GeoPoint,
-  JourneyStatus,
-  NotificationChannel,
-  RecoveryOption,
-  RiskTier,
-  StationRef,
-  TrackedJourney,
-  TrainLeg,
-  UserProfileSettings,
-} from "./domain";
+export * from "./provenance";
+export * from "./rail";
+export * from "./weather";
+export * from "./journey";
+export * from "./risk";
