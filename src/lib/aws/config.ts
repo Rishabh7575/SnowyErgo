@@ -1,0 +1,97 @@
+import "server-only";
+import { getServerEnv, type ServerEnv } from "@/lib/aws/env";
+
+export interface AwsSdkClientConfig {
+  region: string;
+  endpoint?: string;
+  credentials?: {
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken?: string;
+  };
+}
+
+export interface DynamoTableNames {
+  journeys: string;
+  telemetry: string;
+  notifications: string;
+  settings: string;
+}
+
+export interface EventBridgeConfig {
+  busName: string;
+  source: string;
+}
+
+export interface SafeAwsConfigStatus {
+  dataMode: ServerEnv["FOGROUTE_DATA_MODE"];
+  region: string;
+  hasExplicitCredentials: boolean;
+  hasCustomDynamoEndpoint: boolean;
+  tables: DynamoTableNames;
+  eventBridge: EventBridgeConfig;
+}
+
+export function buildAwsSdkClientConfig(env: ServerEnv): AwsSdkClientConfig {
+  const config: AwsSdkClientConfig = {
+    region: env.AWS_REGION,
+  };
+
+  if (env.DYNAMODB_ENDPOINT) {
+    config.endpoint = env.DYNAMODB_ENDPOINT;
+  }
+
+  if (env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY) {
+    config.credentials = {
+      accessKeyId: env.AWS_ACCESS_KEY_ID,
+      secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+      ...(env.AWS_SESSION_TOKEN
+        ? { sessionToken: env.AWS_SESSION_TOKEN }
+        : {}),
+    };
+  }
+
+  return config;
+}
+
+export function getAwsClientConfig(): AwsSdkClientConfig {
+  return buildAwsSdkClientConfig(getServerEnv());
+}
+
+export function getDynamoTableNames(
+  env: ServerEnv = getServerEnv(),
+): DynamoTableNames {
+  return {
+    journeys: env.DYNAMODB_TABLE_JOURNEYS,
+    telemetry: env.DYNAMODB_TABLE_TELEMETRY,
+    notifications: env.DYNAMODB_TABLE_NOTIFICATIONS,
+    settings: env.DYNAMODB_TABLE_SETTINGS,
+  };
+}
+
+export function getEventBridgeConfig(
+  env: ServerEnv = getServerEnv(),
+): EventBridgeConfig {
+  return {
+    busName: env.EVENTBRIDGE_BUS_NAME,
+    source: env.EVENTBRIDGE_SOURCE,
+  };
+}
+
+/**
+ * Returns non-sensitive AWS configuration metadata safe for server diagnostics.
+ */
+export function getSafeAwsConfigStatus(
+  env: ServerEnv = getServerEnv(),
+): SafeAwsConfigStatus {
+  return {
+    dataMode: env.FOGROUTE_DATA_MODE,
+    region: env.AWS_REGION,
+    hasExplicitCredentials: Boolean(
+      env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY,
+    ),
+    hasCustomDynamoEndpoint: Boolean(env.DYNAMODB_ENDPOINT),
+    tables: getDynamoTableNames(env),
+    eventBridge: getEventBridgeConfig(env),
+  };
+}
