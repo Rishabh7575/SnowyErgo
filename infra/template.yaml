@@ -317,7 +317,6 @@ Resources:
   # ============================================================================
   ScheduledJourneyMonitorFunction:
     Type: AWS::Serverless::Function
-    DependsOn: ScheduledJourneyMonitorLogGroup
     Metadata:
       BuildMethod: esbuild
       BuildProperties:
@@ -341,7 +340,6 @@ Resources:
 
   DisruptionProcessorFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DisruptionProcessorLogGroup
     Metadata:
       BuildMethod: esbuild
       BuildProperties:
@@ -365,7 +363,6 @@ Resources:
 
   ConnectionRiskEvaluatorFunction:
     Type: AWS::Serverless::Function
-    DependsOn: ConnectionRiskEvaluatorLogGroup
     Metadata:
       BuildMethod: esbuild
       BuildProperties:
