@@ -18,9 +18,20 @@ const DEFAULT_IMD_TOKEN_URL = "https://api.imd.gov.in/api/oauth/token.php";
 const IMD_DOCS_URL = "https://api.imd.gov.in/public/api_reference.html";
 const DEFAULT_STALE_MINUTES = 90;
 
+export const IMD_ENDPOINTS = {
+  token: "/api/oauth/token.php",
+  currentWeather: "/api/v1/current_wx",
+  awsArgData: "/api/v1/aws_data",
+  stationNowcast: "/api/v1/stationnowcast",
+  districtWarning: "/api/v1/districtwarning",
+  cityForecast: "/api/v1/cityforecast",
+} as const;
+
 const imdTokenResponseSchema = z.object({
   access_token: z.string().min(1),
+  token_type: z.string().optional(),
   expires_in: z.coerce.number().positive().optional(),
+  status: z.string().optional(),
 });
 
 const imdCurrentWeatherItemSchema = z
@@ -29,11 +40,15 @@ const imdCurrentWeatherItemSchema = z
     station_code: z.string().optional(),
     Station_Name: z.string().optional(),
     station_name: z.string().optional(),
+    Station: z.string().optional(),
+    station: z.string().optional(),
     Date: z.string().optional(),
     Time: z.string().optional(),
     observed_at: z.string().optional(),
     Temperature: z.coerce.number().optional(),
     temperature: z.coerce.number().optional(),
+    Today_Max_temp: z.coerce.number().optional(),
+    Today_Min_temp: z.coerce.number().optional(),
     Dew_Point: z.coerce.number().optional(),
     dew_point: z.coerce.number().optional(),
     Relative_Humidity: z.coerce.number().optional(),
@@ -53,6 +68,7 @@ const imdCurrentWeatherItemSchema = z
 const imdNowcastItemSchema = z
   .object({
     Obj_id: z.string().optional(),
+    Station: z.string().optional(),
     Station_Code: z.string().optional(),
     station_code: z.string().optional(),
     District: z.string().optional(),
@@ -71,6 +87,7 @@ const imdNowcastItemSchema = z
 const imdWarningItemSchema = z
   .object({
     id: z.string().optional(),
+    Obj_id: z.string().optional(),
     District: z.string().optional(),
     district: z.string().optional(),
     Date: z.string().optional(),
@@ -86,8 +103,8 @@ export interface ImdOfficialWeatherProviderOptions {
   baseUrl?: string;
   tokenUrl?: string;
   apiKey?: string;
-  clientId?: string;
-  clientSecret?: string;
+  email?: string;
+  password?: string;
   defaultStationIds?: readonly string[];
   timeoutMs?: number;
   maxRetries?: number;
@@ -175,8 +192,8 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
   private readonly baseUrl: string;
   private readonly tokenUrl: string;
   private readonly apiKey?: string;
-  private readonly clientId?: string;
-  private readonly clientSecret?: string;
+  private readonly email?: string;
+  private readonly password?: string;
   private readonly timeoutMs?: number;
   private readonly maxRetries?: number;
   private readonly fetchImpl?: typeof fetch;
@@ -193,8 +210,8 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
     this.baseUrl = (options.baseUrl ?? DEFAULT_IMD_BASE_URL).replace(/\/+$/, "");
     this.tokenUrl = options.tokenUrl ?? DEFAULT_IMD_TOKEN_URL;
     this.apiKey = options.apiKey;
-    this.clientId = options.clientId;
-    this.clientSecret = options.clientSecret;
+    this.email = options.email;
+    this.password = options.password;
     this.timeoutMs = options.timeoutMs;
     this.maxRetries = options.maxRetries;
     this.fetchImpl = options.fetchImpl;
@@ -205,8 +222,8 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
   public getMissingCredentials(): string[] {
     const missing: string[] = [];
     if (!this.apiKey) missing.push("IMD_API_KEY");
-    if (!this.clientId) missing.push("IMD_OAUTH_CLIENT_ID");
-    if (!this.clientSecret) missing.push("IMD_OAUTH_CLIENT_SECRET");
+    if (!this.email) missing.push("IMD_EMAIL");
+    if (!this.password) missing.push("IMD_PASSWORD");
     return missing;
   }
 
@@ -328,13 +345,19 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
     };
   }
 
-  private async getBearerToken(): Promise<string> {
+  private async getBearerToken(forceRefresh = false): Promise<string> {
     this.assertConfigured();
-    const nowMs = Date.now();
-    if (this.cachedToken && this.cachedToken.expiresAtMs - 60_000 > nowMs) {
+    const nowMs = Date.parse(this.nowIsoFn());
+    if (
+      !forceRefresh &&
+      this.cachedToken &&
+      this.cachedToken.expiresAtMs - 60_000 > nowMs
+    ) {
       return this.cachedToken.value;
     }
 
+    // Verified against https://api.imd.gov.in/api/oauth/token.php docs:
+    // expects JSON { email, password } + X-API-KEY header.
     const raw = await providerFetchJson(
       this.tokenUrl,
       this.buildFetchOpts({
@@ -344,9 +367,8 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
           "X-API-KEY": this.apiKey!,
         },
         body: JSON.stringify({
-          client_id: this.clientId,
-          client_secret: this.clientSecret,
-          grant_type: "client_credentials",
+          email: this.email,
+          password: this.password,
         }),
       }),
     );
@@ -374,17 +396,42 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
     const url = `${this.baseUrl}${path}${qs}`;
     try {
       const token = await this.getBearerToken();
-      const json = await providerFetchJson(
-        url,
-        this.buildFetchOpts({
-          method: "GET",
-          headers: {
-            Accept: "application/json",
-            "X-API-KEY": this.apiKey!,
-            Authorization: `Bearer ${token}`,
-          },
-        }),
-      );
+      let json: unknown;
+      try {
+        json = await providerFetchJson(
+          url,
+          this.buildFetchOpts({
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+              "X-API-KEY": this.apiKey!,
+              Authorization: `Bearer ${token}`,
+            },
+          }),
+        );
+      } catch (innerErr) {
+        // Perform at most one token refresh if a previously cached JWT expired server-side (401)
+        if (
+          innerErr instanceof ProviderHttpError &&
+          innerErr.statusCode === 401
+        ) {
+          this.cachedToken = null;
+          const refreshedToken = await this.getBearerToken(true);
+          json = await providerFetchJson(
+            url,
+            this.buildFetchOpts({
+              method: "GET",
+              headers: {
+                Accept: "application/json",
+                "X-API-KEY": this.apiKey!,
+                Authorization: `Bearer ${refreshedToken}`,
+              },
+            }),
+          );
+        } else {
+          throw innerErr;
+        }
+      }
       this.lastSuccessAtIso = this.nowIsoFn();
       this.lastErrorCode = null;
       this.consecutiveFailures = 0;
@@ -408,8 +455,8 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
     if (stationIds && stationIds.length > 0) {
       params.set("id", stationIds.join(","));
     }
-    const raw = await this.authorizedGet("/api/v1/current_weather", params);
-    return this.normalizeCurrentWeatherPayload(raw, "MEASURED", "current_weather");
+    const raw = await this.authorizedGet(IMD_ENDPOINTS.currentWeather, params);
+    return this.normalizeCurrentWeatherPayload(raw, "MEASURED", "current_wx");
   }
 
   public async getAwsArgObservations(
@@ -419,8 +466,8 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
     if (stationIds && stationIds.length > 0) {
       params.set("id", stationIds.join(","));
     }
-    const raw = await this.authorizedGet("/api/v1/aws_data", params);
-    return this.normalizeCurrentWeatherPayload(raw, "MEASURED", "aws_arg");
+    const raw = await this.authorizedGet(IMD_ENDPOINTS.awsArgData, params);
+    return this.normalizeCurrentWeatherPayload(raw, "MEASURED", "aws_data");
   }
 
   public async getStationNowcasts(
@@ -430,7 +477,7 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
     if (stationIds && stationIds.length > 0) {
       params.set("id", stationIds.join(","));
     }
-    const raw = await this.authorizedGet("/api/v1/stationnowcast", params);
+    const raw = await this.authorizedGet(IMD_ENDPOINTS.stationNowcast, params);
     const items = asArrayPayload(raw);
     const ingestedAtIso = this.nowIsoFn();
     const out: NormalizedWeatherObservation[] = [];
@@ -439,7 +486,8 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
       const parsed = imdNowcastItemSchema.safeParse(entry);
       if (!parsed.success) continue;
       const d = parsed.data;
-      const stationId = d.Station_Code ?? d.station_code ?? d.Obj_id ?? d.District ?? d.district;
+      const stationId =
+        d.Station ?? d.Station_Code ?? d.station_code ?? d.Obj_id ?? d.District ?? d.district;
       if (!stationId) continue;
 
       const observedAtIso = parseObservedIso(d.Date, d.Time, undefined, ingestedAtIso);
@@ -498,7 +546,7 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
     if (districtCodes && districtCodes.length > 0) {
       params.set("id", districtCodes.join(","));
     }
-    const raw = await this.authorizedGet("/api/v1/districtwarnings", params);
+    const raw = await this.authorizedGet(IMD_ENDPOINTS.districtWarning, params);
     const items = asArrayPayload(raw);
     const ingestedAtIso = this.nowIsoFn();
     const out: NormalizedWeatherObservation[] = [];
@@ -507,7 +555,7 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
       const parsed = imdWarningItemSchema.safeParse(entry);
       if (!parsed.success) continue;
       const d = parsed.data;
-      const district = d.District ?? d.district;
+      const district = d.District ?? d.district ?? d.Obj_id;
       if (!district) continue;
 
       const observedAtIso = parseObservedIso(d.Date, undefined, undefined, ingestedAtIso);
@@ -558,8 +606,8 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
     if (stationIds && stationIds.length > 0) {
       params.set("id", stationIds.join(","));
     }
-    const raw = await this.authorizedGet("/api/v1/cityweather", params);
-    return this.normalizeCurrentWeatherPayload(raw, "FORECAST", "city_forecast");
+    const raw = await this.authorizedGet(IMD_ENDPOINTS.cityForecast, params);
+    return this.normalizeCurrentWeatherPayload(raw, "FORECAST", "cityforecast");
   }
 
   private normalizeCurrentWeatherPayload(
@@ -575,7 +623,13 @@ export class ImdOfficialWeatherProvider implements WeatherDataProvider {
       const parsed = imdCurrentWeatherItemSchema.safeParse(entry);
       if (!parsed.success) continue;
       const d = parsed.data;
-      const stationId = d.Station_Code ?? d.station_code ?? d.Station_Name ?? d.station_name;
+      const stationId =
+        d.Station_Code ??
+        d.station_code ??
+        d.Station ??
+        d.station ??
+        d.Station_Name ??
+        d.station_name;
       if (!stationId) continue;
 
       const observedAtIso = parseObservedIso(d.Date, d.Time, d.observed_at, ingestedAtIso);

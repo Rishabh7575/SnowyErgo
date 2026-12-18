@@ -41,8 +41,8 @@ function getDefaultDeps(): WeatherIngestionDeps {
       baseUrl: process.env.IMD_API_BASE_URL,
       tokenUrl: process.env.IMD_OAUTH_TOKEN_URL,
       apiKey: process.env.IMD_API_KEY,
-      clientId: process.env.IMD_OAUTH_CLIENT_ID,
-      clientSecret: process.env.IMD_OAUTH_CLIENT_SECRET,
+      email: process.env.IMD_EMAIL,
+      password: process.env.IMD_PASSWORD,
       timeoutMs: Number(process.env.PROVIDER_REQUEST_TIMEOUT_MS ?? 8000),
       maxRetries: Number(process.env.PROVIDER_MAX_RETRIES ?? 2),
     }),
@@ -80,8 +80,8 @@ async function persistHealth(
 }
 
 export function createWeatherIngestionHandler(deps: WeatherIngestionDeps) {
-  return async function weatherDataIngestion(_event: ScheduledEvent) {
-    const nowIso = deps.nowIso ? deps.nowIso() : new Date().toISOString();
+  return async function weatherDataIngestion(event: ScheduledEvent) {
+    const nowIso = deps.nowIso ? deps.nowIso() : event.time || new Date().toISOString();
     const nowEpoch = Math.floor(Date.parse(nowIso) / 1000);
 
     const healthBefore = await deps.provider.getHealth(nowIso);

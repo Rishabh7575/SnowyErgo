@@ -17,6 +17,7 @@ export {
   type ProviderFetchOptions,
 } from "./http-client";
 export {
+  IMD_ENDPOINTS,
   ImdOfficialWeatherProvider,
   type ImdOfficialWeatherProviderOptions,
 } from "./imd-weather-provider";

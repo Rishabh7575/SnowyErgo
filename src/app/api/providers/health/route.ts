@@ -21,7 +21,8 @@ export interface ProviderHealthRouteDeps {
 export function createProviderHealthGetHandler(
   deps: ProviderHealthRouteDeps = {},
 ) {
-  return withApiErrorHandling(async (_request: NextRequest) => {
+  return withApiErrorHandling(async (request: NextRequest) => {
+    void request;
     const env = (deps.getEnv ?? getServerEnv)();
     const snapshot = await collectProviderHealthSnapshot(env);
 

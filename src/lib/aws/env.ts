@@ -88,8 +88,8 @@ const serverEnvSchema = z
     OAUTH_COOKIE_SECRET: optionalNonEmpty,
     IMD_API_BASE_URL: optionalUrl,
     IMD_API_KEY: optionalNonEmpty,
-    IMD_OAUTH_CLIENT_ID: optionalNonEmpty,
-    IMD_OAUTH_CLIENT_SECRET: optionalNonEmpty,
+    IMD_EMAIL: optionalNonEmpty,
+    IMD_PASSWORD: optionalNonEmpty,
     IMD_OAUTH_TOKEN_URL: optionalUrl,
     IMD_STATION_IDS: optionalNonEmpty,
     CRIS_PRAVAH_BASE_URL: optionalUrl,
@@ -197,8 +197,8 @@ export function resolveRuntimeMode(
 export function getMissingImdCredentials(env: ServerEnv): string[] {
   const missing: string[] = [];
   if (!env.IMD_API_KEY) missing.push("IMD_API_KEY");
-  if (!env.IMD_OAUTH_CLIENT_ID) missing.push("IMD_OAUTH_CLIENT_ID");
-  if (!env.IMD_OAUTH_CLIENT_SECRET) missing.push("IMD_OAUTH_CLIENT_SECRET");
+  if (!env.IMD_EMAIL) missing.push("IMD_EMAIL");
+  if (!env.IMD_PASSWORD) missing.push("IMD_PASSWORD");
   return missing;
 }
 
@@ -254,8 +254,8 @@ export function parseServerEnv(
     OAUTH_COOKIE_SECRET: rawEnv.OAUTH_COOKIE_SECRET,
     IMD_API_BASE_URL: rawEnv.IMD_API_BASE_URL,
     IMD_API_KEY: rawEnv.IMD_API_KEY,
-    IMD_OAUTH_CLIENT_ID: rawEnv.IMD_OAUTH_CLIENT_ID,
-    IMD_OAUTH_CLIENT_SECRET: rawEnv.IMD_OAUTH_CLIENT_SECRET,
+    IMD_EMAIL: rawEnv.IMD_EMAIL,
+    IMD_PASSWORD: rawEnv.IMD_PASSWORD,
     IMD_OAUTH_TOKEN_URL: rawEnv.IMD_OAUTH_TOKEN_URL,
     IMD_STATION_IDS: rawEnv.IMD_STATION_IDS,
     CRIS_PRAVAH_BASE_URL: rawEnv.CRIS_PRAVAH_BASE_URL,

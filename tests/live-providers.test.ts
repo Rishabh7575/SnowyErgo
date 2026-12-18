@@ -6,118 +6,254 @@ import {
   CommercialRailApiProvider,
   CrisPravahRailwayProvider,
   evaluateRuntimeReadiness,
+  IMD_ENDPOINTS,
   ImdOfficialWeatherProvider,
   mapWithConcurrency,
   ProviderHttpError,
   providerFetchJson,
 } from "@/lib/providers";
 
-function makeJsonResponse(body: unknown, status = 200, headers?: Record<string, string>) {
+function makeJsonResponse(
+  body: unknown,
+  status = 200,
+  headers?: Record<string, string>,
+) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json", ...(headers ?? {}) },
   });
 }
 
-describe("Live Authorized Providers & Mode Isolation", () => {
-  it("IMD adapter exchanges OAuth JWT, sends X-API-KEY + Bearer, and NEVER fabricates numeric visibility", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const headers = new Headers(init?.headers);
-      if (url.includes("/api/oauth/token.php")) {
-        expect(headers.get("X-API-KEY")).toBe("test-imd-key");
-        return makeJsonResponse({ access_token: "jwt-abc-123", expires_in: 3600 });
-      }
-      expect(headers.get("Authorization")).toBe("Bearer jwt-abc-123");
-      expect(headers.get("X-API-KEY")).toBe("test-imd-key");
+describe("Live Authorized Providers, Verified IMD Contracts & Mode Isolation", () => {
+  it("uses exact verified IMD endpoints, sends {email, password} + X-API-KEY + Bearer, and NEVER fabricates numeric visibility", async () => {
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        const headers = new Headers(init?.headers);
 
-      if (url.includes("/api/v1/current_weather")) {
-        return makeJsonResponse({
-          data: [
-            {
-              Station_Code: "42182",
-              Station_Name: "New Delhi Safdarjung",
-              Date: "2026-12-18",
-              Time: "06:30:00",
-              Temperature: 7.4,
-              Dew_Point: 6.9,
-              Relative_Humidity: 96,
-              Weather_Description: "Dense Fog",
-              // Intentionally NO numeric visibility field
-            },
-            {
-              Station_Code: "42492",
-              Station_Name: "Patna",
-              Date: "2026-12-18",
-              Time: "06:30:00",
-              Temperature: 8.1,
-              visibility_m: 120,
-              Weather_Description: "Dense Fog",
-            },
-          ],
-        });
-      }
-      if (url.includes("/api/v1/stationnowcast")) {
-        return makeJsonResponse({
-          data: [
-            {
-              Obj_id: "NC-01",
-              Station_Code: "42182",
-              Date: "2026-12-18",
-              Time: "07:00:00",
-              Cat10: "Moderate dust/fog band",
-              color: "ORANGE",
-              warning: "Dense fog expected next 3 hours",
-            },
-          ],
-        });
-      }
-      if (url.includes("/api/v1/districtwarnings")) {
-        return makeJsonResponse({
-          data: [
-            {
-              id: "WRN-1",
-              District: "PATNA",
-              Date: "2026-12-18",
-              Color: "RED",
-              Warning: "Very dense fog warning",
-            },
-          ],
-        });
-      }
-      return makeJsonResponse({ data: [] });
-    });
+        if (url.includes(IMD_ENDPOINTS.token)) {
+          expect(headers.get("X-API-KEY")).toBe("test-imd-key");
+          const parsedBody = JSON.parse(String(init?.body)) as Record<
+            string,
+            string
+          >;
+          expect(parsedBody).toEqual({
+            email: "ops@example.gov.in",
+            password: "imd-password",
+          });
+          return makeJsonResponse({
+            status: "success",
+            access_token: "jwt-abc-123",
+            token_type: "Bearer",
+            expires_in: 3600,
+          });
+        }
+
+        expect(headers.get("Authorization")).toBe("Bearer jwt-abc-123");
+        expect(headers.get("X-API-KEY")).toBe("test-imd-key");
+
+        if (url.includes("/api/v1/current_wx")) {
+          return makeJsonResponse({
+            data: [
+              {
+                Station_Code: "42182",
+                Station_Name: "New Delhi Safdarjung",
+                Date: "2026-12-18",
+                Time: "06:30:00",
+                Temperature: 7.4,
+                Dew_Point: 6.9,
+                Relative_Humidity: 96,
+                Weather_Description: "Dense Fog",
+                Extra_Unknown_Field: "ignored-safely",
+              },
+              {
+                Station_Code: "42492",
+                Station_Name: "Patna",
+                Date: "2026-12-18",
+                Time: "06:30:00",
+                Temperature: 8.1,
+                visibility_m: 120,
+                Weather_Description: "Dense Fog",
+              },
+            ],
+          });
+        }
+        if (url.includes("/api/v1/aws_data")) {
+          return makeJsonResponse({
+            data: [
+              {
+                Station: "NDL",
+                Date: "2026-12-18",
+                Time: "06:45:00",
+                temperature: 7.0,
+                humidity: 94,
+              },
+            ],
+          });
+        }
+        if (url.includes("/api/v1/stationnowcast")) {
+          return makeJsonResponse({
+            data: [
+              {
+                Obj_id: "NC-01",
+                Station: "Adilabad",
+                Date: "2026-12-18",
+                Time: "07:00:00",
+                Cat10: "Moderate dust/fog band",
+                color: "ORANGE",
+                warning: "Dense fog expected next 3 hours",
+              },
+            ],
+          });
+        }
+        if (url.includes("/api/v1/districtwarning")) {
+          return makeJsonResponse({
+            data: [
+              {
+                Obj_id: "573",
+                District: "PATNA",
+                Date: "2026-12-18",
+                Color: "RED",
+                Warning: "Very dense fog warning",
+              },
+            ],
+          });
+        }
+        if (url.includes("/api/v1/cityforecast")) {
+          return makeJsonResponse({
+            data: [
+              {
+                Station_Code: "42182",
+                Date: "not-a-valid-date",
+                Today_Max_temp: 18,
+                Today_Min_temp: 6,
+                Weather_Description: "Fog/mist in the morning",
+              },
+            ],
+          });
+        }
+        return makeJsonResponse({ data: [] });
+      },
+    );
 
     const provider = new ImdOfficialWeatherProvider({
       apiKey: "test-imd-key",
-      clientId: "imd-client",
-      clientSecret: "imd-secret",
+      email: "ops@example.gov.in",
+      password: "imd-password",
       fetchImpl: fetchMock as unknown as typeof fetch,
       nowIso: () => "2026-12-18T01:30:00.000Z",
     });
 
     const current = await provider.getCurrentObservations(["42182", "42492"]);
     expect(current).toHaveLength(2);
-    // Safdarjung had "Dense Fog" + 96% humidity, NO numeric visibility -> must remain null!
-    expect(current[0].measuredVisibilityMeters).toBeNull();
-    expect(current[0].reportedFogCategory).toBe("DENSE_FOG_REPORTED");
-    expect(current[0].observationKind).toBe("MEASURED");
-    // Patna explicitly supplied visibility_m: 120
-    expect(current[1].measuredVisibilityMeters).toBe(120);
+    expect(current[0]!.measuredVisibilityMeters).toBeNull();
+    expect(current[0]!.reportedFogCategory).toBe("DENSE_FOG_REPORTED");
+    expect(current[0]!.observationKind).toBe("MEASURED");
+    expect(current[1]!.measuredVisibilityMeters).toBe(120);
 
-    const nowcasts = await provider.getStationNowcasts(["42182"]);
+    const awsArg = await provider.getAwsArgObservations(["NDL"]);
+    expect(awsArg).toHaveLength(1);
+    expect(awsArg[0]!.stationId).toBe("NDL");
+    expect(awsArg[0]!.measuredVisibilityMeters).toBeNull();
+
+    const nowcasts = await provider.getStationNowcasts(["Adilabad"]);
     expect(nowcasts).toHaveLength(1);
-    expect(nowcasts[0].observationKind).toBe("FORECAST");
-    expect(nowcasts[0].measuredVisibilityMeters).toBeNull();
-    expect(nowcasts[0].warningLevel).toBe("ORANGE");
+    expect(nowcasts[0]!.stationId).toBe("Adilabad");
+    expect(nowcasts[0]!.observationKind).toBe("FORECAST");
+    expect(nowcasts[0]!.measuredVisibilityMeters).toBeNull();
+    expect(nowcasts[0]!.warningLevel).toBe("ORANGE");
 
-    const warnings = await provider.getDistrictWarnings();
-    expect(warnings[0].warningLevel).toBe("RED");
-    expect(warnings[0].measuredVisibilityMeters).toBeNull();
+    const warnings = await provider.getDistrictWarnings(["573"]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.warningLevel).toBe("RED");
+    expect(warnings[0]!.measuredVisibilityMeters).toBeNull();
+
+    const forecasts = await provider.getForecasts(["42182"]);
+    expect(forecasts).toHaveLength(1);
+    expect(forecasts[0]!.observationKind).toBe("FORECAST");
+    // Incorrect timestamp safely falls back to ingestion timestamp without throwing
+    expect(forecasts[0]!.provenance.observedAtIso).toBe(
+      "2026-12-18T01:30:00.000Z",
+    );
+
+    expect(requestedUrls).toContain("https://api.imd.gov.in/api/oauth/token.php");
+    expect(requestedUrls).toContain(
+      "https://api.imd.gov.in/api/v1/current_wx?id=42182%2C42492",
+    );
+    expect(requestedUrls).toContain(
+      "https://api.imd.gov.in/api/v1/aws_data?id=NDL",
+    );
+    expect(requestedUrls).toContain(
+      "https://api.imd.gov.in/api/v1/stationnowcast?id=Adilabad",
+    );
+    expect(requestedUrls).toContain(
+      "https://api.imd.gov.in/api/v1/districtwarning?id=573",
+    );
+    expect(requestedUrls).toContain(
+      "https://api.imd.gov.in/api/v1/cityforecast?id=42182",
+    );
 
     const health = await provider.getHealth("2026-12-18T01:35:00.000Z");
     expect(health.state).toBe("HEALTHY");
     expect(health.isLiveVerified).toBe(true);
+
+    // Health transitions to STALE after staleAfterMinutes (90m)
+    const staleHealth = await provider.getHealth("2026-12-18T04:00:00.000Z");
+    expect(staleHealth.availability).toBe("STALE");
+  });
+
+  it("refreshes expired JWT token once on HTTP 401 and rejects malformed token responses", async () => {
+    let tokenCount = 0;
+    let dataCount = 0;
+    let now = "2026-12-18T01:00:00.000Z";
+
+    const provider = new ImdOfficialWeatherProvider({
+      apiKey: "k",
+      email: "ops@example.gov.in",
+      password: "pw",
+      nowIso: () => now,
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/api/oauth/token.php")) {
+          tokenCount += 1;
+          return makeJsonResponse({
+            access_token: `jwt-${tokenCount}`,
+            expires_in: 300,
+          });
+        }
+        dataCount += 1;
+        const auth = new Headers(init?.headers).get("Authorization");
+        if (dataCount === 1) {
+          expect(auth).toBe("Bearer jwt-1");
+          return makeJsonResponse({ error: "expired" }, 401);
+        }
+        expect(auth).toBe(`Bearer jwt-${tokenCount}`);
+        return makeJsonResponse({ data: [] });
+      }) as unknown as typeof fetch,
+    });
+
+    await provider.getCurrentObservations();
+    expect(tokenCount).toBe(2);
+    expect(dataCount).toBe(2);
+
+    // Advance clock beyond expires_in (300s) -> triggers proactive token refresh
+    now = "2026-12-18T01:06:00.000Z";
+    await provider.getCurrentObservations();
+    expect(tokenCount).toBe(3);
+
+    // Malformed token response schema rejected cleanly
+    const broken = new ImdOfficialWeatherProvider({
+      apiKey: "k",
+      email: "ops@example.gov.in",
+      password: "pw",
+      fetchImpl: (async () =>
+        makeJsonResponse({ unexpected: true })) as unknown as typeof fetch,
+    });
+    await expect(broken.getCurrentObservations()).rejects.toMatchObject({
+      code: "PROVIDER_SCHEMA_ERROR",
+    });
   });
 
   it("reports NOT_CONFIGURED when IMD or CRIS credentials are missing and never claims LIVE", async () => {
@@ -127,8 +263,8 @@ describe("Live Authorized Providers & Mode Isolation", () => {
     expect(imdHealth.isLiveVerified).toBe(false);
     expect(imdHealth.missingCredentials).toEqual([
       "IMD_API_KEY",
-      "IMD_OAUTH_CLIENT_ID",
-      "IMD_OAUTH_CLIENT_SECRET",
+      "IMD_EMAIL",
+      "IMD_PASSWORD",
     ]);
     await expect(imd.getCurrentObservations()).rejects.toThrow(ProviderHttpError);
 
@@ -136,25 +272,25 @@ describe("Live Authorized Providers & Mode Isolation", () => {
     const crisHealth = await cris.getHealth();
     expect(crisHealth.state).toBe("NOT_CONFIGURED");
     expect(crisHealth.isLiveVerified).toBe(false);
-    await expect(cris.getTrainRunningStatus("12309")).rejects.toThrow(
+    await expect(cris.getTrainRunningStatus()).rejects.toThrow(
       ProviderHttpError,
     );
   });
 
-  it("does NOT retry HTTP 401 auth errors and DOES retry HTTP 429 with Retry-After", async () => {
-    let calls401 = 0;
+  it("does NOT retry HTTP 401/403 auth errors and DOES retry HTTP 429 with Retry-After and timeout", async () => {
+    let calls403 = 0;
     const sleepMock = vi.fn(async () => {});
     await expect(
       providerFetchJson("https://example.test/auth", {
         maxRetries: 3,
         fetchImpl: (async () => {
-          calls401 += 1;
-          return makeJsonResponse({ error: "unauthorized" }, 401);
+          calls403 += 1;
+          return makeJsonResponse({ error: "forbidden" }, 403);
         }) as unknown as typeof fetch,
         sleepImpl: sleepMock,
       }),
     ).rejects.toMatchObject({ code: "PROVIDER_AUTH_ERROR", retryable: false });
-    expect(calls401).toBe(1);
+    expect(calls403).toBe(1);
     expect(sleepMock).not.toHaveBeenCalled();
 
     let calls429 = 0;
@@ -174,6 +310,18 @@ describe("Live Authorized Providers & Mode Isolation", () => {
     expect(ok).toEqual({ ok: true });
     expect(calls429).toBe(2);
     expect(sleepMock).toHaveBeenCalledWith(1000);
+
+    // Timeout classification
+    const abortErr = new Error("aborted");
+    abortErr.name = "AbortError";
+    await expect(
+      providerFetchJson("https://example.test/timeout", {
+        maxRetries: 0,
+        fetchImpl: (async () => {
+          throw abortErr;
+        }) as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ code: "PROVIDER_TIMEOUT", statusCode: 504 });
   });
 
   it("respects concurrency cap during batch polling", async () => {
@@ -243,8 +391,8 @@ describe("Live Authorized Providers & Mode Isolation", () => {
       RAILWAY_API_KEY: "super-secret-rail-key",
       WEATHER_PROVIDER: "imd_official",
       IMD_API_KEY: "super-secret-imd-key",
-      IMD_OAUTH_CLIENT_ID: "imd-client",
-      IMD_OAUTH_CLIENT_SECRET: "super-secret-imd-secret",
+      IMD_EMAIL: "ops@example.gov.in",
+      IMD_PASSWORD: "super-secret-imd-password",
     });
     expect(evaluateRuntimeReadiness(awsLiveReady).readyForLive).toBe(true);
 
@@ -259,6 +407,6 @@ describe("Live Authorized Providers & Mode Isolation", () => {
     expect(res.headers.get("cache-control")).toContain("no-store");
     expect(text).not.toContain("super-secret-rail-key");
     expect(text).not.toContain("super-secret-imd-key");
-    expect(text).not.toContain("super-secret-imd-secret");
+    expect(text).not.toContain("super-secret-imd-password");
   });
 });

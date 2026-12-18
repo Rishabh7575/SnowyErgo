@@ -189,8 +189,8 @@ export function createConfiguredProviders(
           baseUrl: env.IMD_API_BASE_URL,
           tokenUrl: env.IMD_OAUTH_TOKEN_URL,
           apiKey: env.IMD_API_KEY,
-          clientId: env.IMD_OAUTH_CLIENT_ID,
-          clientSecret: env.IMD_OAUTH_CLIENT_SECRET,
+          email: env.IMD_EMAIL,
+          password: env.IMD_PASSWORD,
           timeoutMs: env.PROVIDER_REQUEST_TIMEOUT_MS,
           maxRetries: env.PROVIDER_MAX_RETRIES,
         })

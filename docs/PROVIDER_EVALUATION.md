@@ -39,22 +39,22 @@ This document records the authoritative evaluation of Indian Railways and India 
 2. **Static outbound server IP whitelisting** (note: AWS Lambda needs a static egress IP / NAT Gateway *only* when live IMD IP whitelisting is enabled—not provisioned in the current cost-optimized SAM stack).
 3. Dual authentication headers on every request:
    - `X-API-KEY: <IMD_API_KEY>`
-   - `Authorization: Bearer <JWT>` (acquired via `client_credentials` token endpoint).
+   - `Authorization: Bearer <JWT>` acquired via `POST /api/oauth/token.php` with JSON body `{ "email": "<IMD_EMAIL>", "password": "<IMD_PASSWORD>" }`.
 4. **Rate limits & polling:** No public `X-RateLimit-*` header is published. FogRoute defaults to **30-minute minimum polling intervals** (`WeatherIngestionScheduleExpression: rate(30 minutes)`) with bounded retries, exponential backoff + jitter, and HTTP `429 Retry-After` respect.
 
 ### Endpoints Integrated in `ImdOfficialWeatherProvider`
 | Endpoint | FogRoute Method | `observationKind` | Notes on Visibility & Fog |
 | --- | --- | --- | --- |
-| `/api/v1/current_weather` | `getCurrentObservations()` | `MEASURED` | Records numeric `visibility` / `visibility_m` **only** if explicitly present; otherwise `measuredVisibilityMeters: null`. |
+| `/api/v1/current_wx` | `getCurrentObservations()` | `MEASURED` | Records numeric `visibility` / `visibility_m` **only** if explicitly present; otherwise `measuredVisibilityMeters: null`. |
 | `/api/v1/aws_data` | `getAwsArgObservations()` | `MEASURED` | Automatic Weather Station / Automatic Rain Gauge telemetry. |
 | `/api/v1/stationnowcast` | `getStationNowcasts()` | `FORECAST` | Categorical codes (`Cat5`, `Cat10`) preserved in `reportedFogCategory`; **never** converted into fabricated meter readings. |
-| `/api/v1/districtwarnings` | `getDistrictWarnings()` | `REPORTED` | Multi-hazard alerts (`YELLOW`/`ORANGE`/`RED`). |
-| `/api/v1/cityweather` | `getForecasts()` | `FORECAST` | Forecast temperatures/descriptions, kept strictly separate from measured observations. |
+| `/api/v1/districtwarning` | `getDistrictWarnings()` | `REPORTED` | Multi-hazard alerts (`YELLOW`/`ORANGE`/`RED`). |
+| `/api/v1/cityforecast` | `getForecasts()` | `FORECAST` | Multi-day city forecasts, kept strictly separate from measured observations. |
 
 ### Exact Credentials Required
 - `IMD_API_KEY`
-- `IMD_OAUTH_CLIENT_ID`
-- `IMD_OAUTH_CLIENT_SECRET`
+- `IMD_EMAIL`
+- `IMD_PASSWORD`
 - Optional: `IMD_API_BASE_URL`, `IMD_OAUTH_TOKEN_URL`, `IMD_STATION_IDS`
 
 ### Data Integrity & Redistribution Notice

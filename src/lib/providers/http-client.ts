@@ -240,7 +240,7 @@ export async function mapWithConcurrency<TInput, TOutput>(
     while (nextIndex < items.length) {
       const current = nextIndex;
       nextIndex += 1;
-      results[current] = await worker(items[current], current);
+      results[current] = await worker(items[current] as TInput, current);
     }
   }
 

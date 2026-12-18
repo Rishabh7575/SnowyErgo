@@ -255,10 +255,11 @@ describe("AWS Ingestion Lambdas, Live-vs-Simulated Guards & Intelligence Engines
 
   it("DisruptionProcessor refuses to overwrite real provider telemetry with simulated events", async () => {
     const seeded = new SeededWinterRailProvider();
-    const [sampleJourney] = await seeded.listSampleJourneys();
-    const liveJourney = structuredClone(sampleJourney);
-    liveJourney.legs[0].metadata = {
-      ...liveJourney.legs[0].metadata,
+    const sampleJourneys = await seeded.listSampleJourneys();
+    const liveJourney = structuredClone(sampleJourneys[0]!);
+    const firstLeg = liveJourney.legs[0]!;
+    firstLeg.metadata = {
+      ...firstLeg.metadata,
       isSimulated: false,
       sourceType: "live_api",
       sourceId: "commercial-rail-api",
@@ -269,8 +270,8 @@ describe("AWS Ingestion Lambdas, Live-vs-Simulated Guards & Intelligence Engines
       { ...liveJourney, corridorId: "cor-grand-chord" },
       {
         eventId: "sim-evt-1",
-        trainId: liveJourney.legs[0].trainId,
-        trainNumber: liveJourney.legs[0].trainNumber,
+        trainId: firstLeg.trainId,
+        trainNumber: firstLeg.trainNumber,
         corridorId: "cor-grand-chord",
         delayMinutes: 140,
         statusCode: "HEAVY_DELAY",
@@ -286,7 +287,8 @@ describe("AWS Ingestion Lambdas, Live-vs-Simulated Guards & Intelligence Engines
   it("corridor intelligence preserves LAST_REPORTED_STATION precision and propagates delays downstream only", async () => {
     const seeded = new SeededWinterRailProvider();
     const trains = await seeded.listTrains();
-    const train = trains[0];
+    const train = trains[0]!;
+    const stop1 = train.stops[1]!;
     const stations = await seeded.listStations();
     const byCode = new Map<string, Station>(stations.map((s) => [s.code, s]));
 
@@ -300,13 +302,13 @@ describe("AWS Ingestion Lambdas, Live-vs-Simulated Guards & Intelligence Engines
         delayMinutes: 40,
         delayClassification: "PROVIDER_REPORTED",
         positionPrecision: "LAST_REPORTED_STATION",
-        lastReportedStationCode: train.stops[1].stationCode,
+        lastReportedStationCode: stop1.stationCode,
         isCancelled: false,
         isDiverted: false,
         eventAction: "DELAY",
         stopUpdates: [
           {
-            stationCode: train.stops[1].stationCode,
+            stationCode: stop1.stationCode,
             arrivalDelayMinutes: 40,
           },
         ],
@@ -315,7 +317,7 @@ describe("AWS Ingestion Lambdas, Live-vs-Simulated Guards & Intelligence Engines
           sourceType: "live_api",
           observedAtIso: "2026-12-18T01:20:00Z",
           ingestedAtIso: "2026-12-18T01:21:00Z",
-          locationRef: train.stops[1].stationCode,
+          locationRef: stop1.stationCode,
           dataType: "train_running_status",
           unit: "minutes",
           quality: "MEDIUM",
@@ -331,8 +333,8 @@ describe("AWS Ingestion Lambdas, Live-vs-Simulated Guards & Intelligence Engines
     );
 
     expect(assessment.positionPrecision).toBe("LAST_REPORTED_STATION");
-    expect(assessment.stops[1].delayClassification).toBe("PROVIDER_REPORTED");
-    expect(assessment.stops[2].delayClassification).toBe(
+    expect(assessment.stops[1]!.delayClassification).toBe("PROVIDER_REPORTED");
+    expect(assessment.stops[2]!.delayClassification).toBe(
       "ESTIMATED_FROM_OBSERVATIONS",
     );
     expect(assessment.explanation).toContain("exact live track position is not supplied");
