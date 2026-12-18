@@ -1,10 +1,5 @@
-import { ModuleShellCard } from "@/components/features/ModuleShellCard";
+import { TrackingWorkspace } from "@/components/features/tracking/TrackingWorkspace";
 
 export default function TrackingPage() {
-  return (
-    <ModuleShellCard
-      title="Live Tracking"
-      description="Monitor active leg progress and projected transfer margins."
-    />
-  );
+  return <TrackingWorkspace />;
 }

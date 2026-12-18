@@ -1,10 +1,5 @@
-import { ModuleShellCard } from "@/components/features/ModuleShellCard";
+import { NotificationsWorkspace } from "@/components/features/notifications/NotificationsWorkspace";
 
 export default function NotificationsPage() {
-  return (
-    <ModuleShellCard
-      title="Notifications"
-      description="Risk escalation alerts and recovery route recommendations."
-    />
-  );
+  return <NotificationsWorkspace />;
 }

@@ -7,6 +7,7 @@ import {
 import { rejectClientSuppliedUserIdentity } from "@/lib/aws/cognito";
 import {
   listUserNotifications,
+  markUserNotificationRead,
   type DynamoDeps,
 } from "@/lib/aws/dynamodb";
 import { getServerEnv, type ServerEnv } from "@/lib/aws/env";
@@ -14,7 +15,8 @@ import { evaluateJourneyConnections } from "@/lib/engines";
 import { SeededWinterRailProvider } from "@/lib/providers";
 import type { AlertNotification } from "@/lib/types";
 import { apiSuccess, withApiErrorHandling } from "@/lib/utils/api-response";
-import { ValidationError } from "@/lib/utils/errors";
+import { NotFoundError, ValidationError } from "@/lib/utils/errors";
+import { readJsonWithLimit } from "@/lib/utils/request-body";
 
 const listNotificationsQuerySchema = z.object({
   unreadOnly: z
@@ -25,6 +27,10 @@ const listNotificationsQuerySchema = z.object({
   cursor: z.string().trim().min(1).optional(),
 });
 
+const patchNotificationSchema = z.object({
+  notificationId: z.string().trim().min(1).max(200),
+});
+
 export interface NotificationsRouteDeps {
   getEnv?: () => ServerEnv;
   sessionVerifier?: SessionVerifier;
@@ -32,12 +38,17 @@ export interface NotificationsRouteDeps {
   provider?: SeededWinterRailProvider;
 }
 
+const PRIVATE_NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, private, must-revalidate",
+  Pragma: "no-cache",
+} as const;
+
 async function getSeededDemoNotifications(
   provider: SeededWinterRailProvider,
-): Promise<AlertNotification[]> {
+): Promise<Array<AlertNotification & { deliveryState: string }>> {
   const referenceIso = provider.getReferenceTimeIso();
   const journeys = await provider.listSampleJourneys();
-  const items: AlertNotification[] = [];
+  const items: Array<AlertNotification & { deliveryState: string }> = [];
 
   for (const journey of journeys) {
     const risks = await evaluateJourneyConnections(journey, provider, {
@@ -58,6 +69,7 @@ async function getSeededDemoNotifications(
           message: risk.explanation,
           recommendedAction: risk.recommendedAction,
           read: false,
+          deliveryState: "SKIPPED_SNS_DISABLED",
           createdAtIso: referenceIso,
           metadata: journey.metadata,
         });
@@ -105,7 +117,7 @@ export function createNotificationsGetHandler(
           unreadCount,
           dataMode: env.FOGROUTE_DATA_MODE,
         },
-        { dataSource: "seeded" },
+        { dataSource: "seeded", headers: PRIVATE_NO_STORE_HEADERS },
       );
     }
 
@@ -138,9 +150,72 @@ export function createNotificationsGetHandler(
         unreadCount: result.unreadCount,
         dataMode: env.FOGROUTE_DATA_MODE,
       },
-      { dataSource: "dynamodb" },
+      { dataSource: "dynamodb", headers: PRIVATE_NO_STORE_HEADERS },
+    );
+  });
+}
+
+export function createNotificationsPatchHandler(
+  deps: NotificationsRouteDeps = {},
+) {
+  return withApiErrorHandling(async (request: NextRequest) => {
+    const env = (deps.getEnv ?? getServerEnv)();
+    rejectClientSuppliedUserIdentity(request);
+
+    const body = await readJsonWithLimit(request, 8 * 1024);
+    const parsed = patchNotificationSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new ValidationError(
+        parsed.error.issues[0]?.message ?? "Invalid notification payload",
+        parsed.error.issues,
+      );
+    }
+
+    if (env.FOGROUTE_DATA_MODE === "local") {
+      return apiSuccess(
+        {
+          notificationId: parsed.data.notificationId,
+          read: true,
+          persisted: false,
+          dataMode: env.FOGROUTE_DATA_MODE,
+        },
+        { dataSource: "seeded", headers: PRIVATE_NO_STORE_HEADERS },
+      );
+    }
+
+    const session = await requireVerifiedSession(
+      request,
+      deps.sessionVerifier,
+    );
+    const res = await markUserNotificationRead(
+      {
+        userId: session.userId,
+        notificationId: parsed.data.notificationId,
+      },
+      {
+        docClient: deps.dynamo?.docClient,
+        notificationsTable:
+          deps.dynamo?.notificationsTable ?? env.DYNAMODB_TABLE_NOTIFICATIONS,
+      },
+    );
+
+    if (!res.updated) {
+      throw new NotFoundError(
+        "Notification was not found for the authenticated user.",
+      );
+    }
+
+    return apiSuccess(
+      {
+        notificationId: parsed.data.notificationId,
+        read: true,
+        persisted: true,
+        dataMode: env.FOGROUTE_DATA_MODE,
+      },
+      { dataSource: "dynamodb", headers: PRIVATE_NO_STORE_HEADERS },
     );
   });
 }
 
 export const GET = createNotificationsGetHandler();
+export const PATCH = createNotificationsPatchHandler();

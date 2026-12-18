@@ -105,6 +105,21 @@ FogRoute targets **AWS Amplify Gen 3** for Next.js 16.5.3 SSR hosting while keep
 4. **Register Production Cognito Callback URLs:**
    - Once Amplify assigns the production domain, re-run `sam deploy` with `CognitoCallbackUrls` and `CognitoLogoutUrls` including both `http://localhost:3000/...` and your `https://...` Amplify URL. See [infra/README.md](infra/README.md) for full steps.
 
+## UI Module AWS Data Parity
+
+| Route | Module | Local Seeded Mode | AWS Mode (`FOGROUTE_DATA_MODE=aws`) |
+| :--- | :--- | :--- | :--- |
+| `/dashboard` | Operational Dashboard | Seeded `DashboardCommandCentre` | Cognito-scoped `/api/overview` (tracked journeys, risk summary, alerts, missing-data counts; never falls back to seed data) |
+| `/planner` | Multi-Leg Journey Planner | `SeededWinterRailProvider` graph planning | Same schedule planner + atomic `TransactWriteItems` save to `FogRouteJourneys` & `FogRouteOutbox` |
+| `/tracking` | Journey Tracking | Seeded sample journeys | Persisted user journeys via `/api/overview` (legs, IST timings, transfer windows, risk status) |
+| `/risk` | Connection Intelligence | Seeded risk evaluation | Server-evaluated connection risk factors, withholding calibrated probability when uncertainty/telemetry is missing |
+| `/alternatives` | Recovery Routes | Seeded recovery routes | Server-ranked alternatives from `recovery-engine.ts` for MODERATE/HIGH/CRITICAL user journeys |
+| `/weather` | Fog & Weather | Simulated hub observations | Explicitly labelled simulated provider observations (handles empty/missing weather safely) |
+| `/analytics` | Operational Analytics | Seeded alert/risk breakdown | Deduplicated user alert counts, delivery states, date-range filter & sample-size notice |
+| `/notifications` | Notification Centre | Seeded in-app demo alerts | Paginated DynamoDB inbox (`GET /api/notifications`), `PATCH` mark-read, explicit SNS email status vs in-app state |
+| `/trains`, `/trains/[trainId]` | Train Discovery | `SeededWinterRailProvider` | Same provider abstraction (no live Indian Railways API fabricated) |
+| `/settings` | Account & Session | Local status display | Amazon Cognito Hosted UI Sign In / Refresh / Sign Out status panel |
+
 ## Environment & Security Rules
 
 - All AWS configuration (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, DynamoDB table names, EventBridge bus name, and Amazon Cognito configuration `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_DOMAIN`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI`) lives exclusively in server-only modules (`src/lib/aws/env.ts`, `src/lib/aws/config.ts`, `src/lib/aws/cognito.ts`) guarded with `server-only`.

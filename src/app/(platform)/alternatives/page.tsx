@@ -1,10 +1,5 @@
-import { ModuleShellCard } from "@/components/features/ModuleShellCard";
+import { AlternativesWorkspace } from "@/components/features/alternatives/AlternativesWorkspace";
 
 export default function AlternativesPage() {
-  return (
-    <ModuleShellCard
-      title="Alternative Routes"
-      description="Compare ranked recovery itineraries avoiding disrupted transfer hubs."
-    />
-  );
+  return <AlternativesWorkspace />;
 }

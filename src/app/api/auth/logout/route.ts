@@ -1,5 +1,4 @@
 import type { NextRequest } from "next/server";
-import { NextResponse } from "next/server";
 import {
   AUTH_COOKIE_OPTIONS,
   buildCognitoLogoutUrl,

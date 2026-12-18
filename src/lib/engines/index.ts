@@ -19,3 +19,14 @@ export {
   type PlannedItinerary,
   type TimePreferenceMode,
 } from "./journey-planner-engine";
+export {
+  assessCorridorTrainState,
+  type CorridorTrainAssessment,
+  type PropagatedStopTiming,
+} from "./corridor-intelligence-engine";
+export {
+  assessWinterFogDisruption,
+  type FogDisruptionAssessment,
+  type FogEvidenceFactor,
+  type FogIntelligenceInput,
+} from "./fog-intelligence-engine";

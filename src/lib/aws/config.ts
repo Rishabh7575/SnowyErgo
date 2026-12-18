@@ -22,6 +22,8 @@ export interface DynamoTableNames {
   notifications: string;
   outbox: string;
   rateLimits: string;
+  providerObservations: string;
+  providerHealth: string;
 }
 
 export interface EventBridgeConfig {
@@ -80,6 +82,8 @@ export function getDynamoTableNames(
     notifications: env.DYNAMODB_TABLE_NOTIFICATIONS,
     outbox: env.DYNAMODB_TABLE_OUTBOX,
     rateLimits: env.DYNAMODB_TABLE_RATE_LIMITS,
+    providerObservations: env.DYNAMODB_TABLE_PROVIDER_OBSERVATIONS,
+    providerHealth: env.DYNAMODB_TABLE_PROVIDER_HEALTH,
   };
 }
 

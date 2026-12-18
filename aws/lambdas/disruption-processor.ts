@@ -117,6 +117,12 @@ export function applyDisruptionToJourney(
       continue;
     }
 
+    // Protect live provider state: simulated/seeded demo events MUST NOT overwrite real provider updates
+    if (leg.metadata?.isSimulated === false && detail.isSimulated === true) {
+      skippedOutOfOrder = true;
+      continue;
+    }
+
     updatedLegIds.add(leg.legId);
     // delayMinutes is defined strictly as cumulative absolute delay from schedule
     leg.estimatedDelayMinutes = detail.delayMinutes;

@@ -1,10 +1,5 @@
-import { ModuleShellCard } from "@/components/features/ModuleShellCard";
+import { WeatherWorkspace } from "@/components/features/weather/WeatherWorkspace";
 
 export default function WeatherPage() {
-  return (
-    <ModuleShellCard
-      title="Fog Intelligence"
-      description="Corridor visibility, dewpoint spread, and fog severity advisories."
-    />
-  );
+  return <WeatherWorkspace />;
 }

@@ -1,10 +1,5 @@
-import { ModuleShellCard } from "@/components/features/ModuleShellCard";
+import { RiskWorkspace } from "@/components/features/risk/RiskWorkspace";
 
 export default function RiskPage() {
-  return (
-    <ModuleShellCard
-      title="Connection Intelligence"
-      description="Inspect connection risk scores, uncertainty distributions, and data freshness."
-    />
-  );
+  return <RiskWorkspace />;
 }

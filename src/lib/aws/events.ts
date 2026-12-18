@@ -39,6 +39,24 @@ export const trainDisruptionDetectedDetailSchema = z.object({
   visibilityMeters: z.number().min(0).optional(),
   observedAtIso: z.string().min(1),
   isSimulated: z.boolean().default(true),
+  sourceProvider: z.string().min(1).optional(),
+  schemaVersion: z.string().min(1).optional(),
+  observationKind: z
+    .enum(["MEASURED", "REPORTED", "FORECAST", "DERIVED", "SIMULATED"])
+    .optional(),
+  delayClassification: z
+    .enum([
+      "PROVIDER_REPORTED",
+      "ESTIMATED_FROM_OBSERVATIONS",
+      "PREDICTED",
+      "MISSING_OR_STALE",
+    ])
+    .optional(),
+  eventAction: z
+    .enum(["DELAY", "CANCELLED", "DIVERTED", "RECOVERED", "ON_TIME"])
+    .optional(),
+  isCancelled: z.boolean().optional(),
+  isDiverted: z.boolean().optional(),
 });
 
 export const connectionRiskUpdatedDetailSchema = z.object({

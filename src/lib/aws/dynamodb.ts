@@ -513,3 +513,40 @@ export async function listUserNotifications(
     );
   }
 }
+
+export async function markUserNotificationRead(
+  params: {
+    userId: string;
+    notificationId: string;
+  },
+  deps: DynamoDeps = {},
+): Promise<{ updated: boolean }> {
+  const client = deps.docClient ?? getDynamoDocClient();
+  const tableName =
+    deps.notificationsTable ?? getDynamoTableNames().notifications;
+
+  try {
+    await client.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: {
+          userId: params.userId,
+          notificationId: params.notificationId,
+        },
+        ConditionExpression: "attribute_exists(notificationId)",
+        UpdateExpression: "SET #read = :trueVal",
+        ExpressionAttributeNames: { "#read": "read" },
+        ExpressionAttributeValues: { ":trueVal": true },
+      }),
+    );
+    return { updated: true };
+  } catch (err) {
+    if ((err as { name?: string }).name === "ConditionalCheckFailedException") {
+      return { updated: false };
+    }
+    logInternalDynamoFailure("markUserNotificationRead", err);
+    throw new ExternalServiceError(
+      "Failed to update notification state in Amazon DynamoDB",
+    );
+  }
+}

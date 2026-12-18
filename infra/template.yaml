@@ -71,12 +71,50 @@ Parameters:
     Description: >
       Optional globally unique lowercase prefix for the Cognito Hosted UI domain.
       Defaults to fogroute-<accountId> when left empty.
+  EnableLiveRailwayIngestion:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >
+      Enable scheduled live railway ingestion ONLY after verified provider
+      credentials are configured in Lambda environment / Secrets Manager.
+  EnableLiveWeatherIngestion:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >
+      Enable scheduled official IMD weather ingestion ONLY after IMD API
+      credentials and egress IP whitelisting are completed.
+  RailwayIngestionScheduleExpression:
+    Type: String
+    Default: "rate(15 minutes)"
+    Description: >
+      EventBridge schedule for authorized railway provider polling (do not poll
+      faster than provider terms permit).
+  WeatherIngestionScheduleExpression:
+    Type: String
+    Default: "rate(30 minutes)"
+    Description: >
+      EventBridge schedule for official IMD weather polling (>=30m recommended
+      since IMD does not publish explicit public rate-limit headers).
+  RailwayIngestionReservedConcurrency:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    Description: Reserved concurrency cap for RailwayDataIngestion (protects upstream rate limits).
+  WeatherIngestionReservedConcurrency:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    Description: Reserved concurrency cap for WeatherDataIngestion (protects upstream rate limits).
 
 Conditions:
   HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, ""]]
   HasOperationalAlertEmail: !Not [!Equals [!Ref OperationalAlertEmail, ""]]
   HasAmplifyAppName: !Not [!Equals [!Ref AmplifyAppName, ""]]
   HasCognitoDomainPrefix: !Not [!Equals [!Ref CognitoDomainPrefix, ""]]
+  LiveRailwayIngestionEnabled: !Equals [!Ref EnableLiveRailwayIngestion, "true"]
+  LiveWeatherIngestionEnabled: !Equals [!Ref EnableLiveWeatherIngestion, "true"]
 
 Globals:
   Function:
@@ -286,6 +324,63 @@ Resources:
         - AttributeName: rateKey
           KeyType: HASH
 
+  FogRouteProviderObservationsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: FogRouteProviderObservations
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      # 14-day TTL normalized observations re-ingested from external providers
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAtEpoch
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: observationKey
+          AttributeType: S
+        - AttributeName: observedAtIso
+          AttributeType: S
+        - AttributeName: stationCode
+          AttributeType: S
+      KeySchema:
+        - AttributeName: observationKey
+          KeyType: HASH
+        - AttributeName: observedAtIso
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: ByStationObservedAt
+          KeySchema:
+            - AttributeName: stationCode
+              KeyType: HASH
+            - AttributeName: observedAtIso
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  FogRouteProviderHealthTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: FogRouteProviderHealth
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: providerId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: providerId
+          KeyType: HASH
+
   # ============================================================================
   # 2. Amazon SNS Topic & Optional Conditional Email Subscription
   # ============================================================================
@@ -372,11 +467,20 @@ Resources:
                 aws:SourceArn:
                   - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${FogRouteEventBus.Name}/*"
                   - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${AWS::StackName}-ScheduledMonitoring"
+                  - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${AWS::StackName}-RailwayDataIngestionSchedule"
+                  - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${AWS::StackName}-WeatherDataIngestionSchedule"
 
   LambdaAsyncFailureDLQ:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub "${AWS::StackName}-LambdaAsyncFailureDLQ"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  IngestionDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-IngestionDLQ"
       MessageRetentionPeriod: 1209600
       SqsManagedSseEnabled: true
 
@@ -405,6 +509,18 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-OutboxPublisher"
+      RetentionInDays: 7
+
+  RailwayDataIngestionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-RailwayDataIngestion"
+      RetentionInDays: 7
+
+  WeatherDataIngestionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-WeatherDataIngestion"
       RetentionInDays: 7
 
   # ============================================================================
@@ -590,6 +706,79 @@ Resources:
                   - sqs:SendMessage
                 Resource: !GetAtt LambdaAsyncFailureDLQ.Arn
 
+  RailwayDataIngestionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RailwayDataIngestionLeastPrivilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${RailwayDataIngestionLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt FogRouteJourneysTable.Arn
+                  - !Sub "${FogRouteJourneysTable.Arn}/index/ByStatus"
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource:
+                  - !GetAtt FogRouteProviderObservationsTable.Arn
+                  - !GetAtt FogRouteProviderHealthTable.Arn
+                  - !GetAtt FogRouteProcessedEventsTable.Arn
+              - Effect: Allow
+                Action:
+                  - events:PutEvents
+                Resource: !GetAtt FogRouteEventBus.Arn
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt IngestionDLQ.Arn
+
+  WeatherDataIngestionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: WeatherDataIngestionLeastPrivilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${WeatherDataIngestionLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource:
+                  - !GetAtt FogRouteProviderObservationsTable.Arn
+                  - !GetAtt FogRouteProviderHealthTable.Arn
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt IngestionDLQ.Arn
+
   AmplifyGen3ExecutionRole:
     Type: AWS::IAM::Role
     Condition: HasAmplifyAppName
@@ -634,6 +823,14 @@ Resources:
                 Action:
                   - dynamodb:UpdateItem
                 Resource: !GetAtt FogRouteRateLimitsTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt FogRouteProviderHealthTable.Arn
+                  - !GetAtt FogRouteProviderObservationsTable.Arn
+                  - !Sub "${FogRouteProviderObservationsTable.Arn}/index/ByStationObservedAt"
               - Effect: Allow
                 Action:
                   - logs:CreateLogGroup
@@ -787,6 +984,117 @@ Resources:
       DestinationConfig:
         OnFailure:
           Destination: !GetAtt LambdaAsyncFailureDLQ.Arn
+
+  RailwayDataIngestionFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - aws/lambdas/railway-data-ingestion.ts
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-RailwayDataIngestion"
+      CodeUri: ../
+      Handler: railway-data-ingestion.handler
+      Role: !GetAtt RailwayDataIngestionRole.Arn
+      ReservedConcurrentExecutions: !Ref RailwayIngestionReservedConcurrency
+      LoggingConfig:
+        LogGroup: !Ref RailwayDataIngestionLogGroup
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        MaximumEventAgeInSeconds: 3600
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt IngestionDLQ.Arn
+      Environment:
+        Variables:
+          JOURNEYS_TABLE: !Ref FogRouteJourneysTable
+          PROVIDER_OBSERVATIONS_TABLE: !Ref FogRouteProviderObservationsTable
+          PROVIDER_HEALTH_TABLE: !Ref FogRouteProviderHealthTable
+          PROCESSED_EVENTS_TABLE: !Ref FogRouteProcessedEventsTable
+          EVENT_BUS_NAME: !Ref FogRouteEventBus
+          RAILWAY_PROVIDER: commercial_rail
+
+  WeatherDataIngestionFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - aws/lambdas/weather-data-ingestion.ts
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-WeatherDataIngestion"
+      CodeUri: ../
+      Handler: weather-data-ingestion.handler
+      Role: !GetAtt WeatherDataIngestionRole.Arn
+      ReservedConcurrentExecutions: !Ref WeatherIngestionReservedConcurrency
+      LoggingConfig:
+        LogGroup: !Ref WeatherDataIngestionLogGroup
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        MaximumEventAgeInSeconds: 3600
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt IngestionDLQ.Arn
+      Environment:
+        Variables:
+          PROVIDER_OBSERVATIONS_TABLE: !Ref FogRouteProviderObservationsTable
+          PROVIDER_HEALTH_TABLE: !Ref FogRouteProviderHealthTable
+          WEATHER_PROVIDER: imd_official
+
+  RailwayDataIngestionScheduleRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-RailwayDataIngestionSchedule"
+      ScheduleExpression: !Ref RailwayIngestionScheduleExpression
+      State: !If [LiveRailwayIngestionEnabled, "ENABLED", "DISABLED"]
+      Targets:
+        - Id: RailwayDataIngestionTarget
+          Arn: !GetAtt RailwayDataIngestionFunction.Arn
+          RetryPolicy:
+            MaximumRetryAttempts: 2
+            MaximumEventAgeInSeconds: 3600
+          DeadLetterConfig:
+            Arn: !GetAtt EventBridgeDeliveryDLQ.Arn
+
+  RailwayDataIngestionSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RailwayDataIngestionFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt RailwayDataIngestionScheduleRule.Arn
+
+  WeatherDataIngestionScheduleRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-WeatherDataIngestionSchedule"
+      ScheduleExpression: !Ref WeatherIngestionScheduleExpression
+      State: !If [LiveWeatherIngestionEnabled, "ENABLED", "DISABLED"]
+      Targets:
+        - Id: WeatherDataIngestionTarget
+          Arn: !GetAtt WeatherDataIngestionFunction.Arn
+          RetryPolicy:
+            MaximumRetryAttempts: 2
+            MaximumEventAgeInSeconds: 3600
+          DeadLetterConfig:
+            Arn: !GetAtt EventBridgeDeliveryDLQ.Arn
+
+  WeatherDataIngestionSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WeatherDataIngestionFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt WeatherDataIngestionScheduleRule.Arn
 
   # ============================================================================
   # 7. EventBridge Rules & Lambda Invoke Permissions
@@ -1246,6 +1554,63 @@ Resources:
       AlarmActions:
         - !Ref FogRouteOpsAlarmsTopic
 
+  IngestionDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-IngestionDLQ-Messages"
+      AlarmDescription: Alerts when railway or weather ingestion Lambdas exhaust retries and land in IngestionDLQ.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt IngestionDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  RailwayDataIngestionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-RailwayDataIngestion-Errors"
+      AlarmDescription: Alerts on errors in RailwayDataIngestion Lambda.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref RailwayDataIngestionFunction
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  WeatherDataIngestionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-WeatherDataIngestion-Errors"
+      AlarmDescription: Alerts on errors in WeatherDataIngestion Lambda.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref WeatherDataIngestionFunction
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
 Outputs:
   DeployedRegion:
     Description: AWS region where this stack is deployed
@@ -1262,6 +1627,12 @@ Outputs:
     Value: !Ref FogRouteProcessedEventsTable
   RateLimitsTableName:
     Value: !Ref FogRouteRateLimitsTable
+  ProviderObservationsTableName:
+    Value: !Ref FogRouteProviderObservationsTable
+  ProviderHealthTableName:
+    Value: !Ref FogRouteProviderHealthTable
+  IngestionDLQUrl:
+    Value: !Ref IngestionDLQ
   EventBusName:
     Value: !Ref FogRouteEventBus
   EventBusArn:

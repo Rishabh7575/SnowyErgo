@@ -1,10 +1,5 @@
-import { ModuleShellCard } from "@/components/features/ModuleShellCard";
+import { AnalyticsWorkspace } from "@/components/features/analytics/AnalyticsWorkspace";
 
 export default function AnalyticsPage() {
-  return (
-    <ModuleShellCard
-      title="Analytics"
-      description="Historical winter delay distributions and hub transfer reliability."
-    />
-  );
+  return <AnalyticsWorkspace />;
 }

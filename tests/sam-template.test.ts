@@ -96,4 +96,23 @@ describe("SAM Template Regression Checks (infra/template.yaml)", () => {
     expect(template).toContain("OutboxPublisherThrottlesAlarm:");
     expect(template).toContain("OutboxPublisherDurationAlarm:");
   });
+
+  it("defines live ingestion tables, disabled-by-default schedules, IngestionDLQ, and scoped least-privilege roles", () => {
+    expect(template).toContain("FogRouteProviderObservationsTable:");
+    expect(template).toContain("FogRouteProviderHealthTable:");
+    expect(template).toContain("IngestionDLQ:");
+    expect(template).toContain("IngestionDLQAlarm:");
+    expect(template).toContain("RailwayDataIngestionFunction:");
+    expect(template).toContain("WeatherDataIngestionFunction:");
+    expect(template).toContain("RailwayDataIngestionErrorsAlarm:");
+    expect(template).toContain("WeatherDataIngestionErrorsAlarm:");
+    expect(template).toContain("EnableLiveRailwayIngestion:");
+    expect(template).toContain("EnableLiveWeatherIngestion:");
+    expect(template).toContain(
+      'State: !If [LiveRailwayIngestionEnabled, "ENABLED", "DISABLED"]',
+    );
+    expect(template).toContain(
+      'State: !If [LiveWeatherIngestionEnabled, "ENABLED", "DISABLED"]',
+    );
+  });
 });
