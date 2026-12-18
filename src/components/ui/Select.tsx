@@ -26,7 +26,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
         {label && (
           <label
             htmlFor={selectId}
-            className="text-xs font-medium text-[#94A3B8]"
+            className="text-xs font-medium text-[#A1A1AA]"
           >
             {label}
           </label>
@@ -36,8 +36,8 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
             ref={ref}
             id={selectId}
             className={cn(
-              "h-9 w-full appearance-none rounded-lg border border-slate-400/20 bg-[#19283A] pr-9 pl-3 text-sm text-[#F1F5F9] transition-colors focus:border-[#00C2A8]/60 focus:outline-none focus:ring-2 focus:ring-[#00C2A8]/30 disabled:opacity-50",
-              error && "border-rose-500/50",
+              "h-9 w-full appearance-none rounded-md border border-[#27272A] bg-[#18181B] pr-9 pl-3 text-sm text-[#FAFAFA] transition-colors focus:border-[#3F3F46] focus:outline-none focus:ring-1 focus:ring-[#FAFAFA]/30 disabled:opacity-50",
+              error && "border-[#EF4444]/60",
               className,
             )}
             {...props}
@@ -46,18 +46,18 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
               <option
                 key={opt.value}
                 value={opt.value}
-                className="bg-[#131F30] text-[#F1F5F9]"
+                className="bg-[#111113] text-[#FAFAFA]"
               >
                 {opt.label}
               </option>
             ))}
           </select>
           <ChevronDown
-            className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
+            className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-[#71717A]"
             aria-hidden="true"
           />
         </div>
-        {error && <span className="text-xs text-rose-400">{error}</span>}
+        {error && <span className="text-xs text-[#EF4444]">{error}</span>}
       </div>
     );
   },

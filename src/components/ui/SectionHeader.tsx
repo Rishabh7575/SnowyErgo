@@ -25,13 +25,13 @@ export function SectionHeader({
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="text-base font-semibold tracking-tight text-[#F1F5F9] sm:text-lg">
+          <h2 className="text-base font-semibold tracking-tight text-[#FAFAFA] sm:text-lg">
             {title}
           </h2>
           {badge}
         </div>
         {subtitle && (
-          <p className="mt-0.5 text-xs text-[#94A3B8] sm:text-sm">
+          <p className="mt-0.5 text-xs text-[#A1A1AA] sm:text-sm">
             {subtitle}
           </p>
         )}

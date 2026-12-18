@@ -26,24 +26,24 @@ const TONE_STYLES: Record<
   { border: string; Icon: typeof Info; iconClass: string }
 > = {
   success: {
-    border: "border-emerald-500/35",
+    border: "border-[#22C55E]/35",
     Icon: CheckCircle2,
-    iconClass: "text-emerald-400",
+    iconClass: "text-[#22C55E]",
   },
   info: {
-    border: "border-[#53B8E8]/35",
+    border: "border-[#3F3F46]",
     Icon: Info,
-    iconClass: "text-[#53B8E8]",
+    iconClass: "text-[#FAFAFA]",
   },
   warning: {
-    border: "border-amber-500/35",
+    border: "border-[#F59E0B]/35",
     Icon: AlertCircle,
-    iconClass: "text-amber-400",
+    iconClass: "text-[#F59E0B]",
   },
   error: {
-    border: "border-rose-500/35",
+    border: "border-[#EF4444]/35",
     Icon: AlertCircle,
-    iconClass: "text-rose-400",
+    iconClass: "text-[#EF4444]",
   },
 };
 
@@ -83,17 +83,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 8, scale: 0.96 }}
                 className={cn(
-                  "pointer-events-auto flex items-start gap-3 rounded-xl border bg-[#19283A] p-3.5 shadow-xl",
+                  "pointer-events-auto flex items-start gap-3 rounded-lg border bg-[#18181B] p-3.5 shadow-xl",
                   cfg.border,
                 )}
               >
                 <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", cfg.iconClass)} />
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-[#F1F5F9]">
+                  <p className="text-xs font-semibold text-[#FAFAFA]">
                     {toast.title}
                   </p>
                   {toast.description && (
-                    <p className="mt-0.5 text-xs text-[#94A3B8]">
+                    <p className="mt-0.5 text-xs text-[#A1A1AA]">
                       {toast.description}
                     </p>
                   )}
@@ -102,7 +102,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => dismissToast(toast.id)}
                   aria-label="Dismiss notification"
-                  className="rounded p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
+                  className="rounded p-1 text-[#71717A] hover:text-[#FAFAFA] cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>

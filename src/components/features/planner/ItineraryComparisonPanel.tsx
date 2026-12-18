@@ -28,7 +28,7 @@ export function ItineraryComparisonPanel({
   }
 
   return (
-    <Card className="border-[#53B8E8]/30">
+    <Card className="border-[#A1A1AA]/30">
       <CardHeader>
         <CardTitle>Side-by-Side Itinerary Comparison ({itineraries.length}/3)</CardTitle>
         <CardDescription>
@@ -41,19 +41,19 @@ export function ItineraryComparisonPanel({
         <div className="w-full overflow-x-auto">
           <table className="w-full min-w-[560px] border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-slate-400/15 text-[#94A3B8]">
+              <tr className="border-b border-[#27272A] text-[#A1A1AA]">
                 <th className="py-2.5 pr-4 font-medium">Metric</th>
                 {itineraries.map((itin) => (
                   <th key={itin.itineraryId} className="px-3 py-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-semibold text-[#53B8E8]">
+                      <span className="font-mono font-semibold text-[#A1A1AA]">
                         {itin.legs.map((l) => l.trainNumber).join(" → ")}
                       </span>
                       <button
                         type="button"
                         onClick={() => onRemove(itin.itineraryId)}
                         aria-label={`Remove ${itin.itineraryId} from comparison`}
-                        className="rounded p-0.5 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
+                        className="rounded p-0.5 text-[#A1A1AA] hover:text-[#FAFAFA] cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -62,13 +62,13 @@ export function ItineraryComparisonPanel({
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-400/10">
+            <tbody className="divide-y divide-[#27272A]">
               <tr>
-                <td className="py-2.5 pr-4 text-[#94A3B8]">Total Duration</td>
+                <td className="py-2.5 pr-4 text-[#A1A1AA]">Total Duration</td>
                 {itineraries.map((itin) => (
                   <td
                     key={itin.itineraryId}
-                    className="px-3 py-2.5 font-mono font-semibold text-[#F1F5F9]"
+                    className="px-3 py-2.5 font-mono font-semibold text-[#FAFAFA]"
                   >
                     {Math.floor(itin.totalDurationMinutes / 60)}h{" "}
                     {itin.totalDurationMinutes % 60}m
@@ -76,29 +76,29 @@ export function ItineraryComparisonPanel({
                 ))}
               </tr>
               <tr>
-                <td className="py-2.5 pr-4 text-[#94A3B8]">Transfers</td>
+                <td className="py-2.5 pr-4 text-[#A1A1AA]">Transfers</td>
                 {itineraries.map((itin) => (
                   <td
                     key={itin.itineraryId}
-                    className="px-3 py-2.5 font-mono text-[#F1F5F9]"
+                    className="px-3 py-2.5 font-mono text-[#FAFAFA]"
                   >
                     {itin.transferCount}
                   </td>
                 ))}
               </tr>
               <tr>
-                <td className="py-2.5 pr-4 text-[#94A3B8]">Waiting Time</td>
+                <td className="py-2.5 pr-4 text-[#A1A1AA]">Waiting Time</td>
                 {itineraries.map((itin) => (
                   <td
                     key={itin.itineraryId}
-                    className="px-3 py-2.5 font-mono text-[#F1F5F9]"
+                    className="px-3 py-2.5 font-mono text-[#FAFAFA]"
                   >
                     {itin.totalWaitingMinutes}m
                   </td>
                 ))}
               </tr>
               <tr>
-                <td className="py-2.5 pr-4 text-[#94A3B8]">Connection Risk</td>
+                <td className="py-2.5 pr-4 text-[#A1A1AA]">Connection Risk</td>
                 {itineraries.map((itin) => (
                   <td key={itin.itineraryId} className="px-3 py-2.5">
                     <RiskBadge tier={itin.worstRiskTier} compact />
@@ -106,7 +106,7 @@ export function ItineraryComparisonPanel({
                 ))}
               </tr>
               <tr>
-                <td className="py-2.5 pr-4 text-[#94A3B8]">
+                <td className="py-2.5 pr-4 text-[#A1A1AA]">
                   Est. Final Arrival
                 </td>
                 {itineraries.map((itin) => (
@@ -119,18 +119,18 @@ export function ItineraryComparisonPanel({
                 ))}
               </tr>
               <tr>
-                <td className="py-2.5 pr-4 text-[#94A3B8]">Data Confidence</td>
+                <td className="py-2.5 pr-4 text-[#A1A1AA]">Data Confidence</td>
                 {itineraries.map((itin) => (
                   <td
                     key={itin.itineraryId}
-                    className="px-3 py-2.5 text-[#F1F5F9]"
+                    className="px-3 py-2.5 text-[#FAFAFA]"
                   >
                     {itin.dataConfidence} ({itin.freshnessStatus})
                   </td>
                 ))}
               </tr>
               <tr>
-                <td className="py-2.5 pr-4 text-[#94A3B8]">Action</td>
+                <td className="py-2.5 pr-4 text-[#A1A1AA]">Action</td>
                 {itineraries.map((itin) => (
                   <td key={itin.itineraryId} className="px-3 py-2.5">
                     <Button

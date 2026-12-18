@@ -42,7 +42,7 @@ export function Modal({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             aria-hidden="true"
           />
           <motion.div
@@ -54,20 +54,20 @@ export function Modal({
             exit={{ opacity: 0, scale: 0.96, y: 10 }}
             transition={{ duration: 0.16 }}
             className={cn(
-              "relative z-10 w-full max-w-lg rounded-2xl border border-slate-400/20 bg-[#131F30] shadow-2xl",
+              "relative z-10 w-full max-w-lg rounded-lg border border-[#27272A] bg-[#111113] shadow-2xl",
               className,
             )}
           >
-            <div className="flex items-start justify-between gap-4 border-b border-slate-400/15 px-5 py-4">
+            <div className="flex items-start justify-between gap-4 border-b border-[#27272A] px-5 py-4">
               <div>
                 <h2
                   id="fogroute-modal-title"
-                  className="text-base font-semibold text-[#F1F5F9]"
+                  className="text-base font-semibold text-[#FAFAFA]"
                 >
                   {title}
                 </h2>
                 {description && (
-                  <p className="mt-0.5 text-xs text-[#94A3B8]">
+                  <p className="mt-0.5 text-xs text-[#A1A1AA]">
                     {description}
                   </p>
                 )}
@@ -76,14 +76,14 @@ export function Modal({
                 type="button"
                 onClick={onClose}
                 aria-label="Close modal"
-                className="rounded-lg p-1.5 text-[#94A3B8] hover:bg-slate-800 hover:text-[#F1F5F9] cursor-pointer"
+                className="rounded-md p-1.5 text-[#A1A1AA] hover:bg-[#18181B] hover:text-[#FAFAFA] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="p-5">{children}</div>
             {footer && (
-              <div className="flex items-center justify-end gap-2 border-t border-slate-400/15 px-5 py-3.5">
+              <div className="flex items-center justify-end gap-2 border-t border-[#27272A] px-5 py-3.5">
                 {footer}
               </div>
             )}

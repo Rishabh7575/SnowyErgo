@@ -7,7 +7,7 @@ export default function PlatformLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#101827]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-[#09090B]" />}>
       <AppShell>{children}</AppShell>
     </Suspense>
   );

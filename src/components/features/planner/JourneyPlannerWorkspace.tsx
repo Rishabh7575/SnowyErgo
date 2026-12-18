@@ -48,11 +48,11 @@ import { ItineraryComparisonPanel } from "./ItineraryComparisonPanel";
 import { JourneyTimeline } from "./JourneyTimeline";
 
 const BADGE_CLASSES: Record<ItineraryBadge, string> = {
-  Fastest: "border-[#53B8E8]/35 bg-[#53B8E8]/10 text-[#53B8E8]",
+  Fastest: "border-[#A1A1AA]/35 bg-[#A1A1AA]/10 text-[#A1A1AA]",
   "Most Reliable":
     "border-emerald-500/35 bg-emerald-500/10 text-emerald-300",
   "Fewest Transfers":
-    "border-[#00C2A8]/35 bg-[#00C2A8]/10 text-[#00C2A8]",
+    "border-[#FAFAFA]/35 bg-[#FAFAFA]/10 text-[#FAFAFA]",
   Balanced: "border-amber-500/35 bg-amber-500/10 text-amber-300",
 };
 
@@ -291,10 +291,10 @@ export function JourneyPlannerWorkspace({
   return (
     <div className="space-y-6">
       {/* Demo Environment Banner */}
-      <div className="flex flex-col justify-between gap-2 rounded-xl border border-[#53B8E8]/30 bg-[#131F30] px-4 py-3 sm:flex-row sm:items-center">
+      <div className="flex flex-col justify-between gap-2 rounded-xl border border-[#A1A1AA]/30 bg-[#111113] px-4 py-3 sm:flex-row sm:items-center">
         <div className="flex items-center gap-2.5">
           <StatusIndicator status="SIMULATED" />
-          <span className="text-xs font-semibold text-[#F1F5F9]">
+          <span className="text-xs font-semibold text-[#FAFAFA]">
             DEMONSTRATION ENVIRONMENT — SIMULATED TRAIN TELEMETRY
           </span>
         </div>
@@ -302,13 +302,13 @@ export function JourneyPlannerWorkspace({
       </div>
 
       {/* A. Journey Input Panel */}
-      <Card className="border-slate-400/20 bg-gradient-to-br from-[#131F30] via-[#131F30] to-[#19283A] p-5 sm:p-6">
+      <Card className="border-[#27272A] bg-[#111113] p-5 sm:p-6">
         <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-lg font-semibold tracking-tight text-[#F1F5F9]">
+            <h2 className="text-lg font-semibold tracking-tight text-[#FAFAFA]">
               Intelligent Multi-Leg Journey Planner
             </h2>
-            <p className="text-xs text-[#94A3B8]">
+            <p className="text-xs text-[#A1A1AA]">
               Discovers feasible direct &amp; connecting itineraries, prunes
               impossible layovers, and evaluates transfer risk via
               ConnectionRiskEngine.
@@ -329,7 +329,7 @@ export function JourneyPlannerWorkspace({
                   preferredTimeHm: "05:00",
                 });
               }}
-              className="rounded-full border border-slate-400/20 bg-[#101827] px-2.5 py-1 text-[11px] text-[#94A3B8] hover:border-[#00C2A8]/50 hover:text-[#F1F5F9] cursor-pointer"
+              className="rounded-full border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-[11px] text-[#A1A1AA] hover:border-[#FAFAFA]/50 hover:text-[#FAFAFA] cursor-pointer"
             >
               PNBE → NDLS
             </button>
@@ -347,7 +347,7 @@ export function JourneyPlannerWorkspace({
                   preferredTimeHm: "05:30",
                 });
               }}
-              className="rounded-full border border-slate-400/20 bg-[#101827] px-2.5 py-1 text-[11px] text-[#94A3B8] hover:border-[#00C2A8]/50 hover:text-[#F1F5F9] cursor-pointer"
+              className="rounded-full border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-[11px] text-[#A1A1AA] hover:border-[#FAFAFA]/50 hover:text-[#FAFAFA] cursor-pointer"
             >
               GAYA → NDLS
             </button>
@@ -365,7 +365,7 @@ export function JourneyPlannerWorkspace({
                   preferredTimeHm: "05:00",
                 });
               }}
-              className="rounded-full border border-slate-400/20 bg-[#101827] px-2.5 py-1 text-[11px] text-[#94A3B8] hover:border-[#00C2A8]/50 hover:text-[#F1F5F9] cursor-pointer"
+              className="rounded-full border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-[11px] text-[#A1A1AA] hover:border-[#FAFAFA]/50 hover:text-[#FAFAFA] cursor-pointer"
             >
               PNBE → NDLS via LKO
             </button>
@@ -423,7 +423,7 @@ export function JourneyPlannerWorkspace({
             <div className="md:col-span-2">
               <label
                 htmlFor="planner-date"
-                className="mb-1.5 block text-xs font-medium text-[#94A3B8]"
+                className="mb-1.5 block text-xs font-medium text-[#A1A1AA]"
               >
                 Journey Date
               </label>
@@ -432,7 +432,7 @@ export function JourneyPlannerWorkspace({
                 type="date"
                 value={journeyDate}
                 onChange={(e) => setJourneyDate(e.target.value)}
-                className="h-10 w-full rounded-lg border border-slate-400/20 bg-[#19283A] px-3 text-sm text-[#F1F5F9] focus:border-[#00C2A8]/60 focus:outline-none focus:ring-2 focus:ring-[#00C2A8]/25"
+                className="h-10 w-full rounded-lg border border-[#27272A] bg-[#18181B] px-3 text-sm text-[#FAFAFA] focus:border-[#FAFAFA]/60 focus:outline-none focus:ring-2 focus:ring-[#FAFAFA]/25"
               />
             </div>
           </div>
@@ -453,7 +453,7 @@ export function JourneyPlannerWorkspace({
             <div>
               <label
                 htmlFor="planner-time"
-                className="mb-1.5 block text-xs font-medium text-[#94A3B8]"
+                className="mb-1.5 block text-xs font-medium text-[#A1A1AA]"
               >
                 Preferred Time (IST)
               </label>
@@ -462,7 +462,7 @@ export function JourneyPlannerWorkspace({
                 type="time"
                 value={preferredTimeHm}
                 onChange={(e) => setPreferredTimeHm(e.target.value)}
-                className="h-9 w-full rounded-lg border border-slate-400/20 bg-[#19283A] px-3 text-sm text-[#F1F5F9] focus:border-[#00C2A8]/60 focus:outline-none focus:ring-2 focus:ring-[#00C2A8]/25"
+                className="h-9 w-full rounded-lg border border-[#27272A] bg-[#18181B] px-3 text-sm text-[#FAFAFA] focus:border-[#FAFAFA]/60 focus:outline-none focus:ring-2 focus:ring-[#FAFAFA]/25"
               />
             </div>
 
@@ -524,9 +524,9 @@ export function JourneyPlannerWorkspace({
       )}
 
       {/* Results Summary Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#94A3B8]">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#A1A1AA]">
         <span>
-          <strong className="text-[#F1F5F9]">
+          <strong className="text-[#FAFAFA]">
             {planResult.itineraries.length} feasible itinerary
             {planResult.itineraries.length === 1 ? "" : " options"}
           </strong>{" "}
@@ -562,7 +562,7 @@ export function JourneyPlannerWorkspace({
                   key={itin.itineraryId}
                   interactive
                   className={
-                    selected ? "border-[#00C2A8] bg-[#162438]" : undefined
+                    selected ? "border-[#FAFAFA] bg-[#18181B]" : undefined
                   }
                 >
                   <CardContent className="p-4 sm:p-5 space-y-3.5">
@@ -578,27 +578,27 @@ export function JourneyPlannerWorkspace({
                             </span>
                           ))}
                         </div>
-                        <p className="font-mono text-sm font-semibold text-[#F1F5F9]">
+                        <p className="font-mono text-sm font-semibold text-[#FAFAFA]">
                           {itin.legs.map((l) => l.trainNumber).join(" → ")}
                         </p>
-                        <p className="text-xs text-[#94A3B8]">
+                        <p className="text-xs text-[#A1A1AA]">
                           {itin.stopSequenceAllLegs.join(" • ")}
                         </p>
                       </div>
                       <RiskBadge tier={itin.worstRiskTier} />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-400/15 bg-[#101827] p-3 text-xs sm:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#27272A] bg-[#09090B] p-3 text-xs sm:grid-cols-4">
                       <div>
-                        <span className="block text-[10px] text-[#94A3B8]">
+                        <span className="block text-[10px] text-[#A1A1AA]">
                           Departure
                         </span>
-                        <span className="font-mono font-semibold text-[#F1F5F9]">
+                        <span className="font-mono font-semibold text-[#FAFAFA]">
                           {itin.scheduledDepartureIst}
                         </span>
                       </div>
                       <div>
-                        <span className="block text-[10px] text-[#94A3B8]">
+                        <span className="block text-[10px] text-[#A1A1AA]">
                           Est. Arrival
                         </span>
                         <span className="font-mono font-semibold text-amber-300">
@@ -606,19 +606,19 @@ export function JourneyPlannerWorkspace({
                         </span>
                       </div>
                       <div>
-                        <span className="block text-[10px] text-[#94A3B8]">
+                        <span className="block text-[10px] text-[#A1A1AA]">
                           Duration
                         </span>
-                        <span className="font-mono font-semibold text-[#F1F5F9]">
+                        <span className="font-mono font-semibold text-[#FAFAFA]">
                           {Math.floor(itin.totalDurationMinutes / 60)}h{" "}
                           {itin.totalDurationMinutes % 60}m
                         </span>
                       </div>
                       <div>
-                        <span className="block text-[10px] text-[#94A3B8]">
+                        <span className="block text-[10px] text-[#A1A1AA]">
                           Eff. Buffer
                         </span>
-                        <span className="font-mono font-semibold text-[#00C2A8]">
+                        <span className="font-mono font-semibold text-[#FAFAFA]">
                           {itin.minEffectiveBufferMinutes === null
                             ? "Direct"
                             : `+${Math.round(itin.minEffectiveBufferMinutes)}m`}
@@ -626,12 +626,12 @@ export function JourneyPlannerWorkspace({
                       </div>
                     </div>
 
-                    <p className="text-xs text-[#94A3B8]">
+                    <p className="text-xs text-[#A1A1AA]">
                       {itin.recommendationExplanation}
                     </p>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <span className="text-[11px] text-[#94A3B8]">
+                      <span className="text-[11px] text-[#A1A1AA]">
                         Freshness: {itin.freshnessStatus} • Confidence:{" "}
                         {itin.dataConfidence}
                       </span>
@@ -744,7 +744,7 @@ export function JourneyPlannerWorkspace({
                 <ElevatedCard className="xl:col-span-6">
                   <CardHeader>
                     <CardTitle className="flex items-center gap-2">
-                      <ShieldAlert className="h-4 w-4 text-[#00C2A8]" />
+                      <ShieldAlert className="h-4 w-4 text-[#FAFAFA]" />
                       Connection Intelligence
                     </CardTitle>
                     <CardDescription>
@@ -771,36 +771,36 @@ export function JourneyPlannerWorkspace({
                         return (
                           <div
                             key={risk.connectionId}
-                            className="space-y-3 rounded-xl border border-slate-400/20 bg-[#131F30] p-4"
+                            className="space-y-3 rounded-xl border border-[#27272A] bg-[#111113] p-4"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div>
-                                <p className="text-xs font-semibold text-[#F1F5F9]">
+                                <p className="text-xs font-semibold text-[#FAFAFA]">
                                   Transfer at{" "}
                                   {conn?.transferWindow.transferStationName ??
                                     conn?.transferStationCode}
                                 </p>
-                                <p className="text-[11px] text-[#94A3B8]">
+                                <p className="text-[11px] text-[#A1A1AA]">
                                   Freshness: {risk.dataFreshnessStatus}
                                 </p>
                               </div>
                               <RiskBadge tier={risk.riskTier} />
                             </div>
 
-                            <div className="grid grid-cols-3 gap-2 rounded-lg border border-slate-400/15 bg-[#101827] p-2.5 text-xs">
+                            <div className="grid grid-cols-3 gap-2 rounded-lg border border-[#27272A] bg-[#09090B] p-2.5 text-xs">
                               <div>
-                                <span className="block text-[10px] text-[#94A3B8]">
+                                <span className="block text-[10px] text-[#A1A1AA]">
                                   Eff. Buffer
                                 </span>
-                                <span className="font-mono font-semibold text-[#F1F5F9]">
+                                <span className="font-mono font-semibold text-[#FAFAFA]">
                                   +{risk.effectiveTransferBufferMinutes}m
                                 </span>
                               </div>
                               <div>
-                                <span className="block text-[10px] text-[#94A3B8]">
+                                <span className="block text-[10px] text-[#A1A1AA]">
                                   Success Prob.
                                 </span>
-                                <span className="font-mono font-semibold text-[#53B8E8]">
+                                <span className="font-mono font-semibold text-[#A1A1AA]">
                                   {risk.probabilityBasis ===
                                     "UNCERTAINTY_DISTRIBUTION" &&
                                   risk.connectionSuccessProbability !== null
@@ -809,16 +809,16 @@ export function JourneyPlannerWorkspace({
                                 </span>
                               </div>
                               <div>
-                                <span className="block text-[10px] text-[#94A3B8]">
+                                <span className="block text-[10px] text-[#A1A1AA]">
                                   Heuristic Risk
                                 </span>
-                                <span className="font-mono font-semibold text-[#F1F5F9]">
+                                <span className="font-mono font-semibold text-[#FAFAFA]">
                                   {risk.heuristicRiskScore}/100
                                 </span>
                               </div>
                             </div>
 
-                            <p className="text-xs leading-relaxed text-[#94A3B8]">
+                            <p className="text-xs leading-relaxed text-[#A1A1AA]">
                               {risk.explanation}
                             </p>
 
@@ -826,19 +826,19 @@ export function JourneyPlannerWorkspace({
                               {risk.factors.map((factor) => (
                                 <div
                                   key={factor.code}
-                                  className="flex items-start justify-between gap-2 rounded-lg bg-[#101827]/70 px-2.5 py-1.5 text-[11px]"
+                                  className="flex items-start justify-between gap-2 rounded-lg bg-[#09090B]/70 px-2.5 py-1.5 text-[11px]"
                                 >
-                                  <span className="font-medium text-[#F1F5F9]">
+                                  <span className="font-medium text-[#FAFAFA]">
                                     {factor.label}
                                   </span>
-                                  <span className="text-right text-[#94A3B8]">
+                                  <span className="text-right text-[#A1A1AA]">
                                     {factor.detail}
                                   </span>
                                 </div>
                               ))}
                             </div>
 
-                            <p className="flex items-center gap-1.5 text-xs font-medium text-[#00C2A8]">
+                            <p className="flex items-center gap-1.5 text-xs font-medium text-[#FAFAFA]">
                               <Clock className="h-3.5 w-3.5 shrink-0" />
                               {risk.recommendedAction}
                             </p>

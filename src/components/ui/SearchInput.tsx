@@ -22,7 +22,7 @@ export function SearchInput({
   return (
     <div className={cn("relative flex items-center", className)}>
       <Search
-        className="pointer-events-none absolute left-3 h-4 w-4 text-[#94A3B8]"
+        className="pointer-events-none absolute left-3 h-4 w-4 text-[#71717A]"
         aria-hidden="true"
       />
       <input
@@ -30,7 +30,7 @@ export function SearchInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="h-9 w-full rounded-lg border border-slate-400/20 bg-[#19283A]/80 pr-9 pl-9 text-sm text-[#F1F5F9] placeholder:text-[#94A3B8]/70 transition-colors focus:border-[#00C2A8]/60 focus:bg-[#19283A] focus:outline-none focus:ring-2 focus:ring-[#00C2A8]/25"
+        className="h-9 w-full rounded-md border border-[#27272A] bg-[#18181B] pr-9 pl-9 text-sm text-[#FAFAFA] placeholder:text-[#71717A] transition-colors focus:border-[#3F3F46] focus:outline-none focus:ring-1 focus:ring-[#FAFAFA]/30"
         {...props}
       />
       {value.length > 0 ? (
@@ -38,13 +38,13 @@ export function SearchInput({
           type="button"
           onClick={() => onChange("")}
           aria-label="Clear search"
-          className="absolute right-2.5 rounded p-0.5 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
+          className="absolute right-2.5 rounded p-0.5 text-[#71717A] hover:text-[#FAFAFA] cursor-pointer"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       ) : (
         shortcutHint && (
-          <kbd className="pointer-events-none absolute right-2.5 hidden rounded border border-slate-400/20 bg-[#101827] px-1.5 py-0.5 font-mono text-[10px] text-[#94A3B8] sm:inline-block">
+          <kbd className="pointer-events-none absolute right-2.5 hidden rounded border border-[#27272A] bg-[#09090B] px-1.5 py-0.5 font-mono text-[10px] text-[#71717A] sm:inline-block">
             {shortcutHint}
           </kbd>
         )

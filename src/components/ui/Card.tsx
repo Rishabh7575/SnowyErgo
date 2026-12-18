@@ -13,9 +13,9 @@ export function Card({
   return (
     <div
       className={cn(
-        "rounded-xl border border-slate-400/15 bg-[#131F30] shadow-[0_4px_20px_-4px_rgba(2,6,23,0.45)]",
+        "rounded-lg border border-[#27272A] bg-[#111113]",
         interactive &&
-          "transition-colors duration-150 hover:border-slate-300/25 hover:bg-[#162438]",
+          "transition-colors duration-150 hover:border-[#3F3F46] hover:bg-[#141417]",
         className,
       )}
       {...props}
@@ -31,9 +31,9 @@ export function ElevatedCard({
   return (
     <div
       className={cn(
-        "rounded-xl border border-slate-400/20 bg-[#19283A] shadow-[0_12px_32px_-8px_rgba(2,6,23,0.65)]",
+        "rounded-lg border border-[#27272A] bg-[#18181B]",
         interactive &&
-          "transition-colors duration-150 hover:border-[#00C2A8]/35",
+          "transition-colors duration-150 hover:border-[#3F3F46]",
         className,
       )}
       {...props}
@@ -60,7 +60,7 @@ export function CardTitle({
   return (
     <h3
       className={cn(
-        "text-sm font-semibold tracking-tight text-[#F1F5F9]",
+        "text-sm font-semibold tracking-tight text-[#FAFAFA]",
         className,
       )}
       {...props}
@@ -73,7 +73,7 @@ export function CardDescription({
   ...props
 }: React.HTMLAttributes<HTMLParagraphElement>) {
   return (
-    <p className={cn("text-xs text-[#94A3B8]", className)} {...props} />
+    <p className={cn("text-xs text-[#A1A1AA]", className)} {...props} />
   );
 }
 
@@ -91,7 +91,7 @@ export function CardFooter({
   return (
     <div
       className={cn(
-        "flex items-center justify-between border-t border-slate-400/15 px-5 py-3 text-xs text-[#94A3B8]",
+        "flex items-center justify-between border-t border-[#27272A] px-5 py-3 text-xs text-[#A1A1AA]",
         className,
       )}
       {...props}

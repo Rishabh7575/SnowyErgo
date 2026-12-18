@@ -1,20 +1,21 @@
 import type { FogSeverity, RiskTier } from "@/lib/types";
 
 export const FOGROUTE_COLORS = {
-  background: "#101827",
-  secondaryBackground: "#131F30",
-  elevatedSurface: "#19283A",
-  primaryAccent: "#00C2A8",
-  secondaryAccent: "#53B8E8",
-  textPrimary: "#F1F5F9",
-  textMuted: "#94A3B8",
-  borderSubtle: "rgba(148, 163, 184, 0.14)",
-  borderStrong: "rgba(148, 163, 184, 0.24)",
+  background: "#09090B",
+  secondaryBackground: "#111113",
+  elevatedSurface: "#18181B",
+  primaryAccent: "#FFFFFF",
+  secondaryAccent: "#A1A1AA",
+  textPrimary: "#FAFAFA",
+  textMuted: "#A1A1AA",
+  textSubtle: "#71717A",
+  borderSubtle: "#27272A",
+  borderStrong: "#3F3F46",
   risk: {
-    LOW: "#10B981",
+    LOW: "#22C55E",
     MODERATE: "#F59E0B",
     HIGH: "#F97316",
-    CRITICAL: "#F43F5E",
+    CRITICAL: "#EF4444",
   },
 } as const;
 
@@ -31,30 +32,29 @@ export const RISK_BADGE_STYLES: Record<
   LOW: {
     label: "Low Risk",
     shortLabel: "LOW",
-    badgeClass:
-      "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-    dotClass: "bg-emerald-400",
+    badgeClass: "border-[#22C55E]/30 bg-[#22C55E]/10 text-[#22C55E]",
+    dotClass: "bg-[#22C55E]",
     strokeHex: FOGROUTE_COLORS.risk.LOW,
   },
   MODERATE: {
     label: "Moderate Risk",
     shortLabel: "MODERATE",
-    badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-    dotClass: "bg-amber-400",
+    badgeClass: "border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B]",
+    dotClass: "bg-[#F59E0B]",
     strokeHex: FOGROUTE_COLORS.risk.MODERATE,
   },
   HIGH: {
     label: "High Risk",
     shortLabel: "HIGH",
-    badgeClass: "border-orange-500/30 bg-orange-500/10 text-orange-300",
+    badgeClass: "border-orange-500/30 bg-orange-500/10 text-orange-400",
     dotClass: "bg-orange-400",
     strokeHex: FOGROUTE_COLORS.risk.HIGH,
   },
   CRITICAL: {
     label: "Critical Risk",
     shortLabel: "CRITICAL",
-    badgeClass: "border-rose-500/30 bg-rose-500/10 text-rose-300",
-    dotClass: "bg-rose-400",
+    badgeClass: "border-[#EF4444]/30 bg-[#EF4444]/10 text-[#EF4444]",
+    dotClass: "bg-[#EF4444]",
     strokeHex: FOGROUTE_COLORS.risk.CRITICAL,
   },
 };
@@ -65,27 +65,27 @@ export const FOG_SEVERITY_STYLES: Record<
 > = {
   CLEAR: {
     label: "Clear",
-    colorHex: "#00C2A8",
-    badgeClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+    colorHex: "#22C55E",
+    badgeClass: "border-[#22C55E]/30 bg-[#22C55E]/10 text-[#22C55E]",
   },
   MIST: {
     label: "Mist",
-    colorHex: "#53B8E8",
-    badgeClass: "border-sky-500/30 bg-sky-500/10 text-sky-300",
+    colorHex: "#A1A1AA",
+    badgeClass: "border-[#27272A] bg-[#18181B] text-[#A1A1AA]",
   },
   MODERATE_FOG: {
     label: "Moderate Fog",
     colorHex: "#F59E0B",
-    badgeClass: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+    badgeClass: "border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B]",
   },
   DENSE_FOG: {
     label: "Dense Fog",
     colorHex: "#F97316",
-    badgeClass: "border-orange-500/30 bg-orange-500/10 text-orange-300",
+    badgeClass: "border-orange-500/30 bg-orange-500/10 text-orange-400",
   },
   SEVERE_FOG: {
     label: "Severe Fog",
-    colorHex: "#F43F5E",
-    badgeClass: "border-rose-500/30 bg-rose-500/10 text-rose-300",
+    colorHex: "#EF4444",
+    badgeClass: "border-[#EF4444]/30 bg-[#EF4444]/10 text-[#EF4444]",
   },
 };

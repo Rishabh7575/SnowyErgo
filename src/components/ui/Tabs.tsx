@@ -30,7 +30,7 @@ export function Tabs({
     <div
       role="tablist"
       className={cn(
-        "inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-400/15 bg-[#101827] p-1",
+        "inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[#27272A] bg-[#09090B] p-1",
         className,
       )}
     >
@@ -44,24 +44,24 @@ export function Tabs({
             aria-selected={active}
             onClick={() => onChange(item.id)}
             className={cn(
-              "relative inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C2A8]/60 cursor-pointer",
+              "relative inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAFAFA]/40 cursor-pointer",
               active
-                ? "text-[#F1F5F9]"
-                : "text-[#94A3B8] hover:text-[#F1F5F9]",
+                ? "text-[#FAFAFA]"
+                : "text-[#A1A1AA] hover:text-[#FAFAFA]",
             )}
           >
             {active && (
               <motion.span
                 layoutId={layoutId}
                 transition={{ type: "spring", stiffness: 380, damping: 32 }}
-                className="absolute inset-0 rounded-lg border border-slate-400/20 bg-[#19283A]"
+                className="absolute inset-0 rounded-md border border-[#3F3F46] bg-[#18181B]"
               />
             )}
             <span className="relative z-10 inline-flex items-center gap-1.5">
               {item.icon}
               <span>{item.label}</span>
               {item.count !== undefined && (
-                <span className="rounded-full bg-slate-800/90 px-1.5 py-0.2 text-[10px] text-[#94A3B8] tabular-nums">
+                <span className="rounded bg-[#09090B] px-1.5 py-0.5 text-[10px] text-[#71717A] tabular-nums">
                   {item.count}
                 </span>
               )}

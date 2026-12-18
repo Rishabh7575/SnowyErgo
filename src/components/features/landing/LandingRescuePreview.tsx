@@ -17,7 +17,6 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  DataSourceBadge,
   ElevatedCard,
   RiskBadge,
   Tabs,
@@ -51,14 +50,12 @@ export function LandingRescuePreview({
             label: s.tabLabel,
           }))}
         />
-        <DataSourceBadge
-          sourceType="simulated"
-          label="DEMONSTRATION ENVIRONMENT — SIMULATED TRAIN TELEMETRY"
-        />
+        <span className="font-mono text-[11px] text-[#71717A]">
+          SIMULATED CORRIDOR TELEMETRY
+        </span>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Threatened Connection Card */}
         <Card className="lg:col-span-6">
           <CardHeader className="flex flex-row items-start justify-between gap-3">
             <div>
@@ -73,85 +70,84 @@ export function LandingRescuePreview({
 
           <CardContent className="space-y-4">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-lg border border-slate-400/15 bg-[#101827] p-3">
-                <p className="text-[10px] text-[#94A3B8] uppercase">
+              <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3">
+                <p className="text-[10px] text-[#71717A] uppercase">
                   Sched. Arrival
                 </p>
-                <p className="mt-1 font-mono text-sm font-semibold text-[#F1F5F9]">
+                <p className="mt-1 font-mono text-sm font-semibold text-[#FAFAFA] tabular-nums">
                   {active.scheduledArrivalIst}
                 </p>
-                <p className="text-[10px] text-[#94A3B8]">
+                <p className="font-mono text-[10px] text-[#71717A] tabular-nums">
                   {incomingLeg.trainNumber}
                 </p>
               </div>
-              <div className="rounded-lg border border-slate-400/15 bg-[#101827] p-3">
-                <p className="text-[10px] text-[#94A3B8] uppercase">
+              <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3">
+                <p className="text-[10px] text-[#71717A] uppercase">
                   Predicted Arrival
                 </p>
-                <p className="mt-1 font-mono text-sm font-semibold text-amber-300">
+                <p className="mt-1 font-mono text-sm font-semibold text-[#F59E0B] tabular-nums">
                   {active.predictedArrivalIst}
                 </p>
-                <p className="text-[10px] text-[#94A3B8]">
+                <p className="font-mono text-[10px] text-[#71717A] tabular-nums">
                   +{incomingLeg.estimatedDelayMinutes}m delay
                 </p>
               </div>
-              <div className="rounded-lg border border-slate-400/15 bg-[#101827] p-3">
-                <p className="text-[10px] text-[#94A3B8] uppercase">
+              <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3">
+                <p className="text-[10px] text-[#71717A] uppercase">
                   Next Departure
                 </p>
-                <p className="mt-1 font-mono text-sm font-semibold text-[#F1F5F9]">
+                <p className="mt-1 font-mono text-sm font-semibold text-[#FAFAFA] tabular-nums">
                   {active.connectingDepartureIst}
                 </p>
-                <p className="text-[10px] text-[#94A3B8]">
+                <p className="font-mono text-[10px] text-[#71717A] tabular-nums">
                   {outgoingLeg.trainNumber}
                 </p>
               </div>
-              <div className="rounded-lg border border-slate-400/15 bg-[#101827] p-3">
-                <p className="text-[10px] text-[#94A3B8] uppercase">
+              <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3">
+                <p className="text-[10px] text-[#71717A] uppercase">
                   Effective Buffer
                 </p>
                 <p
-                  className={
+                  className={`mt-1 font-mono text-sm font-semibold tabular-nums ${
                     risk.effectiveTransferBufferMinutes < 0
-                      ? "mt-1 font-mono text-sm font-semibold text-rose-400"
+                      ? "text-[#EF4444]"
                       : risk.effectiveTransferBufferMinutes < 15
-                        ? "mt-1 font-mono text-sm font-semibold text-amber-300"
-                        : "mt-1 font-mono text-sm font-semibold text-emerald-300"
-                  }
+                        ? "text-[#F59E0B]"
+                        : "text-[#22C55E]"
+                  }`}
                 >
                   {risk.effectiveTransferBufferMinutes > 0
                     ? `+${risk.effectiveTransferBufferMinutes}m`
                     : `${risk.effectiveTransferBufferMinutes}m`}
                 </p>
-                <p className="text-[10px] text-[#94A3B8]">
+                <p className="font-mono text-[10px] text-[#71717A] tabular-nums">
                   Req: {risk.requiredTransferMinutes}m
                 </p>
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-400/15 bg-[#101827]/80 p-3.5 text-xs">
-              <div className="flex items-center justify-between gap-2 font-medium text-[#F1F5F9]">
+            <div className="rounded-md border border-[#27272A] bg-[#09090B] p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2 font-medium text-[#FAFAFA]">
                 <span className="inline-flex items-center gap-1.5">
-                  <ShieldAlert className="h-3.5 w-3.5 text-[#53B8E8]" />
+                  <ShieldAlert className="h-3.5 w-3.5 text-[#A1A1AA]" />
                   Engine Assessment
                 </span>
-                <span className="font-mono text-[11px] text-[#94A3B8]">
+                <span className="font-mono text-[11px] text-[#A1A1AA] tabular-nums">
                   {risk.connectionSuccessProbability !== null
                     ? `${Math.round(risk.connectionSuccessProbability * 100)}% success prob.`
                     : `Heuristic ${risk.heuristicRiskScore}/100`}
                 </span>
               </div>
-              <p className="mt-1.5 leading-relaxed text-[#94A3B8]">
+              <p className="mt-1.5 leading-relaxed text-[#A1A1AA]">
                 {risk.explanation}
               </p>
-              <p className="mt-2 font-medium text-[#00C2A8]">
+              <p className="mt-2 font-medium text-[#FAFAFA]">
                 Action: {risk.recommendedAction}
               </p>
             </div>
           </CardContent>
         </Card>
 
-        {/* Recovery Recommendation Card */}
         <ElevatedCard className="lg:col-span-6">
           <CardHeader className="flex flex-row items-start justify-between gap-3">
             <div>
@@ -166,7 +162,7 @@ export function LandingRescuePreview({
                   : "Transfer buffer comfortably exceeds station minimum"}
               </CardDescription>
             </div>
-            <GitBranch className="h-4 w-4 text-[#00C2A8]" />
+            <GitBranch className="h-4 w-4 text-[#A1A1AA]" />
           </CardHeader>
 
           <CardContent className="space-y-3">
@@ -175,46 +171,46 @@ export function LandingRescuePreview({
               active.recommendation.alternatives.map((alt, idx) => (
                 <div
                   key={alt.routeId}
-                  className="rounded-xl border border-slate-400/20 bg-[#131F30] p-3.5"
+                  className="rounded-md border border-[#27272A] bg-[#111113] p-3.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#00C2A8]/20 font-mono text-[11px] font-bold text-[#00C2A8]">
+                      <span className="flex h-5 w-5 items-center justify-center rounded border border-[#27272A] bg-[#18181B] font-mono text-[11px] font-semibold text-[#FAFAFA] tabular-nums">
                         {idx + 1}
                       </span>
-                      <span className="text-xs font-semibold text-[#F1F5F9]">
-                        {alt.legs.map((l) => l.trainNumber).join(" → ")}
+                      <span className="font-mono text-xs font-semibold text-[#FAFAFA] tabular-nums">
+                        {alt.legs.map((l) => l.trainNumber).join(" -> ")}
                       </span>
-                      <span className="text-[11px] text-[#94A3B8]">
+                      <span className="text-[11px] text-[#71717A] tabular-nums">
                         ({alt.transferCount} transfer
                         {alt.transferCount === 1 ? "" : "s"})
                       </span>
                     </div>
                     <RiskBadge tier={alt.worstConnectionRisk} compact />
                   </div>
-                  <p className="mt-1.5 text-xs text-[#94A3B8]">
+                  <p className="mt-1.5 text-xs text-[#A1A1AA]">
                     {alt.whyRecommended}
                   </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-4 text-[11px] text-[#94A3B8]">
+                  <div className="mt-2 flex flex-wrap items-center gap-4 font-mono text-[11px] text-[#71717A] tabular-nums">
                     <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3 w-3 text-[#53B8E8]" />
+                      <Clock className="h-3 w-3 text-[#A1A1AA]" />
                       Total: {Math.floor(alt.totalDurationMinutes / 60)}h{" "}
                       {alt.totalDurationMinutes % 60}m
                     </span>
-                    <span className="font-mono text-[#00C2A8]">
+                    <span className="text-[#FAFAFA]">
                       Score: {alt.routeScore}/100
                     </span>
                   </div>
                 </div>
               ))
             ) : (
-              <div className="flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+              <div className="flex items-start gap-3 rounded-md border border-[#22C55E]/30 bg-[#22C55E]/10 p-4">
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#22C55E]" />
                 <div>
-                  <p className="text-sm font-semibold text-emerald-200">
+                  <p className="text-sm font-semibold text-[#FAFAFA]">
                     Original Itinerary Protected
                   </p>
-                  <p className="mt-1 text-xs text-emerald-200/80">
+                  <p className="mt-1 text-xs text-[#A1A1AA] tabular-nums">
                     With a +{risk.effectiveTransferBufferMinutes}m effective
                     buffer at {active.journey.connections[0]?.transferStationCode}
                     , this connection remains safe without rerouting.

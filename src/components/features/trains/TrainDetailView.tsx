@@ -67,7 +67,7 @@ export function TrainDetailView({ detail }: { detail: TrainDetailViewModel }) {
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <Link
           href="/trains"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#94A3B8] hover:text-[#F1F5F9]"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#A1A1AA] hover:text-[#FAFAFA]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back to Train Search
@@ -86,20 +86,20 @@ export function TrainDetailView({ detail }: { detail: TrainDetailViewModel }) {
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="rounded-md border border-[#53B8E8]/35 bg-[#53B8E8]/10 px-2.5 py-0.5 font-mono text-xs font-semibold text-[#53B8E8]">
+              <span className="rounded-md border border-[#A1A1AA]/35 bg-[#A1A1AA]/10 px-2.5 py-0.5 font-mono text-xs font-semibold text-[#A1A1AA]">
                 {train.trainNumber}
               </span>
-              <span className="rounded-md border border-slate-400/20 bg-[#101827] px-2 py-0.5 text-[11px] text-[#94A3B8]">
+              <span className="rounded-md border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[11px] text-[#A1A1AA]">
                 {train.trainType}
               </span>
-              <span className="text-xs text-[#94A3B8]">{corridorName}</span>
+              <span className="text-xs text-[#A1A1AA]">{corridorName}</span>
             </div>
 
-            <h1 className="text-2xl font-semibold tracking-tight text-[#F1F5F9]">
+            <h1 className="text-2xl font-semibold tracking-tight text-[#FAFAFA]">
               {train.trainName}
             </h1>
 
-            <p className="text-xs text-[#94A3B8]">
+            <p className="text-xs text-[#A1A1AA]">
               {originStation?.name ?? train.originStationCode} (
               {train.originStationCode}) →{" "}
               {destinationStation?.name ?? train.destinationStationCode} (
@@ -176,7 +176,7 @@ export function TrainDetailView({ detail }: { detail: TrainDetailViewModel }) {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <ol className="relative space-y-4 border-l border-slate-400/20 pl-6">
+            <ol className="relative space-y-4 border-l border-[#27272A] pl-6">
               {stationTimeline.map((stop) => {
                 const wxMeta = stop.weather
                   ? FOG_SEVERITY_STYLES[stop.weather.fog.severity]
@@ -193,8 +193,8 @@ export function TrainDetailView({ detail }: { detail: TrainDetailViewModel }) {
                         stop.checkpointState === "PASSED"
                           ? "border-emerald-400 bg-emerald-400/20 text-emerald-300"
                           : stop.checkpointState === "CURRENT"
-                            ? "border-[#00C2A8] bg-[#00C2A8] shadow-[0_0_12px_rgba(0,194,168,0.6)]"
-                            : "border-slate-500 bg-[#101827]"
+                            ? "border-[#FAFAFA] bg-[#FAFAFA] shadow-[0_0_12px_rgba(0,194,168,0.6)]"
+                            : "border-slate-500 bg-[#09090B]"
                       }`}
                     >
                       {stop.checkpointState === "PASSED" && (
@@ -202,16 +202,16 @@ export function TrainDetailView({ detail }: { detail: TrainDetailViewModel }) {
                       )}
                     </span>
 
-                    <div className="rounded-xl border border-slate-400/15 bg-[#101827] p-3.5">
+                    <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-[#53B8E8]">
+                          <span className="font-mono text-xs font-semibold text-[#A1A1AA]">
                             {stop.stationCode}
                           </span>
-                          <span className="text-sm font-semibold text-[#F1F5F9]">
+                          <span className="text-sm font-semibold text-[#FAFAFA]">
                             {stop.stationName}
                           </span>
-                          <span className="rounded bg-[#19283A] px-1.5 py-0.5 text-[10px] text-[#94A3B8]">
+                          <span className="rounded bg-[#18181B] px-1.5 py-0.5 text-[10px] text-[#A1A1AA]">
                             {stop.checkpointState}
                           </span>
                         </div>
@@ -231,16 +231,16 @@ export function TrainDetailView({ detail }: { detail: TrainDetailViewModel }) {
 
                       <div className="mt-2.5 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
                         <div>
-                          <span className="block text-[10px] text-[#94A3B8]">
+                          <span className="block text-[10px] text-[#A1A1AA]">
                             Sched. Arr / Dep
                           </span>
-                          <span className="font-mono text-[#F1F5F9]">
+                          <span className="font-mono text-[#FAFAFA]">
                             {stop.scheduledArrivalIst ?? "—"} /{" "}
                             {stop.scheduledDepartureIst ?? "—"}
                           </span>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-[#94A3B8]">
+                          <span className="block text-[10px] text-[#A1A1AA]">
                             Est. Arr / Dep
                           </span>
                           <span className="font-mono text-amber-300">
@@ -249,31 +249,31 @@ export function TrainDetailView({ detail }: { detail: TrainDetailViewModel }) {
                           </span>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-[#94A3B8]">
+                          <span className="block text-[10px] text-[#A1A1AA]">
                             Platform / Halt
                           </span>
-                          <span className="font-mono text-[#94A3B8]">
+                          <span className="font-mono text-[#A1A1AA]">
                             PF {stop.platform} • {stop.haltMinutes}m
                           </span>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-[#94A3B8]">
+                          <span className="block text-[10px] text-[#A1A1AA]">
                             Distance
                           </span>
-                          <span className="font-mono text-[#94A3B8]">
+                          <span className="font-mono text-[#A1A1AA]">
                             {stop.distanceFromOriginKm} km
                           </span>
                         </div>
                       </div>
 
                       {stop.weather && wxMeta && (
-                        <div className="mt-2.5 flex items-center justify-between border-t border-slate-400/10 pt-2 text-[11px]">
-                          <span className="inline-flex items-center gap-1.5 text-[#94A3B8]">
-                            <CloudFog className="h-3.5 w-3.5 text-[#53B8E8]" />
+                        <div className="mt-2.5 flex items-center justify-between border-t border-[#27272A] pt-2 text-[11px]">
+                          <span className="inline-flex items-center gap-1.5 text-[#A1A1AA]">
+                            <CloudFog className="h-3.5 w-3.5 text-[#A1A1AA]" />
                             Station Fog: {wxMeta.label} (
                             {stop.weather.fog.visibilityMeters}m)
                           </span>
-                          <span className="text-[#94A3B8]">
+                          <span className="text-[#A1A1AA]">
                             {stop.weather.temperatureC}°C / Dew{" "}
                             {stop.weather.dewPointC}°C
                           </span>
@@ -322,7 +322,7 @@ export function TrainDetailView({ detail }: { detail: TrainDetailViewModel }) {
             </CardHeader>
             <CardContent className="space-y-3">
               {corridorIntelligence.affectedStations.length === 0 ? (
-                <p className="text-xs text-[#94A3B8]">
+                <p className="text-xs text-[#A1A1AA]">
                   No dense fog advisories reported along this train&apos;s stops.
                 </p>
               ) : (
@@ -331,13 +331,13 @@ export function TrainDetailView({ detail }: { detail: TrainDetailViewModel }) {
                   return (
                     <div
                       key={stn.stationCode}
-                      className="flex items-center justify-between rounded-lg border border-slate-400/15 bg-[#101827] px-3 py-2 text-xs"
+                      className="flex items-center justify-between rounded-lg border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs"
                     >
                       <div>
-                        <span className="font-semibold text-[#F1F5F9]">
+                        <span className="font-semibold text-[#FAFAFA]">
                           {stn.stationName}
                         </span>{" "}
-                        <span className="font-mono text-[#53B8E8]">
+                        <span className="font-mono text-[#A1A1AA]">
                           ({stn.stationCode})
                         </span>
                       </div>
@@ -351,7 +351,7 @@ export function TrainDetailView({ detail }: { detail: TrainDetailViewModel }) {
                 })
               )}
 
-              <p className="rounded-lg border border-slate-400/15 bg-[#101827]/70 p-2.5 text-[11px] text-[#94A3B8]">
+              <p className="rounded-lg border border-[#27272A] bg-[#09090B]/70 p-2.5 text-[11px] text-[#A1A1AA]">
                 {operationalInsights.disclaimer}
               </p>
             </CardContent>

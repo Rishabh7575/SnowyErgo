@@ -15,27 +15,27 @@ const SOURCE_CONFIG: Record<
 > = {
   seeded: {
     defaultLabel: "Seeded Demo",
-    styleClass: "border-[#53B8E8]/30 bg-[#53B8E8]/10 text-[#53B8E8]",
+    styleClass: "border-[#27272A] bg-[#18181B] text-[#A1A1AA]",
     Icon: FlaskConical,
   },
   simulated: {
     defaultLabel: "Simulated Telemetry",
-    styleClass: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+    styleClass: "border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B]",
     Icon: FlaskConical,
   },
   dynamodb: {
     defaultLabel: "DynamoDB",
-    styleClass: "border-[#00C2A8]/30 bg-[#00C2A8]/10 text-[#00C2A8]",
+    styleClass: "border-[#22C55E]/30 bg-[#22C55E]/10 text-[#22C55E]",
     Icon: Database,
   },
   hybrid: {
     defaultLabel: "Hybrid Store",
-    styleClass: "border-[#53B8E8]/30 bg-[#53B8E8]/10 text-[#53B8E8]",
+    styleClass: "border-[#27272A] bg-[#18181B] text-[#A1A1AA]",
     Icon: Database,
   },
   live_api: {
     defaultLabel: "Live Feed",
-    styleClass: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+    styleClass: "border-[#22C55E]/30 bg-[#22C55E]/10 text-[#22C55E]",
     Icon: Radio,
   },
 };
@@ -57,7 +57,7 @@ export function DataSourceBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap",
+        "inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap",
         cfg.styleClass,
         className,
       )}

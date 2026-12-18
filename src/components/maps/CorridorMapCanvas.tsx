@@ -46,7 +46,7 @@ const SEGMENT_STYLES: Record<
   { color: string; weight: number; dashArray?: string; label: string }
 > = {
   normal: {
-    color: FOGROUTE_COLORS.primaryAccent,
+    color: FOGROUTE_COLORS.risk.LOW,
     weight: 3.5,
     label: "Normal",
   },
@@ -92,7 +92,7 @@ function MapControls({
         type="button"
         onClick={() => map.zoomIn()}
         aria-label="Zoom in"
-        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-400/25 bg-[#19283A]/95 text-[#F1F5F9] shadow-md transition-colors hover:border-[#00C2A8]/50 hover:text-[#00C2A8] cursor-pointer"
+        className="flex h-8 w-8 items-center justify-center rounded-md border border-[#27272A] bg-[#18181B]/95 text-[#FAFAFA] shadow-md transition-colors hover:border-[#3F3F46] cursor-pointer"
       >
         <Plus className="h-4 w-4" />
       </button>
@@ -100,7 +100,7 @@ function MapControls({
         type="button"
         onClick={() => map.zoomOut()}
         aria-label="Zoom out"
-        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-400/25 bg-[#19283A]/95 text-[#F1F5F9] shadow-md transition-colors hover:border-[#00C2A8]/50 hover:text-[#00C2A8] cursor-pointer"
+        className="flex h-8 w-8 items-center justify-center rounded-md border border-[#27272A] bg-[#18181B]/95 text-[#FAFAFA] shadow-md transition-colors hover:border-[#3F3F46] cursor-pointer"
       >
         <Minus className="h-4 w-4" />
       </button>
@@ -109,7 +109,7 @@ function MapControls({
         onClick={handleFitBounds}
         aria-label="Fit corridor bounds"
         title="Fit corridor bounds"
-        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-400/25 bg-[#19283A]/95 text-[#F1F5F9] shadow-md transition-colors hover:border-[#00C2A8]/50 hover:text-[#00C2A8] cursor-pointer"
+        className="flex h-8 w-8 items-center justify-center rounded-md border border-[#27272A] bg-[#18181B]/95 text-[#FAFAFA] shadow-md transition-colors hover:border-[#3F3F46] cursor-pointer"
       >
         <LocateFixed className="h-4 w-4" />
       </button>
@@ -257,18 +257,18 @@ export default function CorridorMapCanvas({
       </div>
 
       {/* Map legend */}
-      <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] text-[#94A3B8]">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] text-[#71717A]">
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-4 rounded-full bg-[#00C2A8]" />
+            <span className="h-2 w-4 rounded-full bg-[#22C55E]" />
             Normal Corridor
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-4 rounded-full bg-amber-400" />
+            <span className="h-2 w-4 rounded-full bg-[#F59E0B]" />
             Disrupted Corridor
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-4 rounded-full bg-rose-500" />
+            <span className="h-2 w-4 rounded-full bg-[#EF4444]" />
             High-Risk Corridor
           </span>
         </div>

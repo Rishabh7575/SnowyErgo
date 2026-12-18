@@ -153,7 +153,7 @@ export function DashboardCommandCentre({
       render: (r) => (
         <Link
           href={`/trains/${encodeURIComponent(r.trainId)}`}
-          className="font-mono text-xs font-semibold text-[#53B8E8] hover:underline"
+          className="font-mono text-xs font-semibold text-[#A1A1AA] hover:underline"
         >
           {r.trainNumber}
         </Link>
@@ -167,11 +167,11 @@ export function DashboardCommandCentre({
         <div className="min-w-[180px]">
           <Link
             href={`/trains/${encodeURIComponent(r.trainId)}`}
-            className="font-medium text-[#F1F5F9] hover:text-[#00C2A8]"
+            className="font-medium text-[#FAFAFA] hover:text-[#FAFAFA]"
           >
             {r.trainName}
           </Link>
-          <p className="text-[11px] text-[#94A3B8]">
+          <p className="text-[11px] text-[#A1A1AA]">
             {r.trainType} • Dest {r.destinationCode}
           </p>
         </div>
@@ -197,7 +197,7 @@ export function DashboardCommandCentre({
       header: "Next Station",
       sortValue: (r) => r.nextStationCode,
       render: (r) => (
-        <span className="font-mono text-xs text-[#F1F5F9]">
+        <span className="font-mono text-xs text-[#FAFAFA]">
           {r.nextStationCode}
         </span>
       ),
@@ -207,7 +207,7 @@ export function DashboardCommandCentre({
       header: "Sched. Arrival",
       sortValue: (r) => r.scheduledArrivalIso,
       render: (r) => (
-        <span className="font-mono text-xs text-[#94A3B8]">
+        <span className="font-mono text-xs text-[#A1A1AA]">
           {r.scheduledArrivalIst}
         </span>
       ),
@@ -217,7 +217,7 @@ export function DashboardCommandCentre({
       header: "Est. Arrival",
       sortValue: (r) => r.estimatedArrivalIso,
       render: (r) => (
-        <span className="font-mono text-xs text-[#F1F5F9]">
+        <span className="font-mono text-xs text-[#FAFAFA]">
           {r.estimatedArrivalIst}
         </span>
       ),
@@ -261,14 +261,14 @@ export function DashboardCommandCentre({
   return (
     <div className="space-y-8">
       {/* Honest Demonstration Environment Banner */}
-      <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#53B8E8]/30 bg-[#131F30] px-4 py-3 sm:flex-row sm:items-center">
+      <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#A1A1AA]/30 bg-[#111113] px-4 py-3 sm:flex-row sm:items-center">
         <div className="flex flex-wrap items-center gap-3">
           <StatusIndicator status="SIMULATED" pulse />
-          <span className="text-xs font-semibold tracking-wide text-[#F1F5F9]">
+          <span className="text-xs font-semibold tracking-wide text-[#FAFAFA]">
             DEMONSTRATION ENVIRONMENT — SIMULATED TRAIN TELEMETRY
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A3B8]">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA]">
           <span>{data.summary.freshnessLabel}</span>
           <DataSourceBadge sourceType="seeded" isSimulated />
         </div>
@@ -339,8 +339,8 @@ export function DashboardCommandCentre({
                   onClick={() => setSelectedStationCode(stn.code)}
                   className={`rounded-lg border px-2.5 py-1 font-mono text-xs transition-colors cursor-pointer ${
                     selectedStationCode === stn.code
-                      ? "border-[#00C2A8]/60 bg-[#00C2A8]/15 text-[#00C2A8]"
-                      : "border-slate-400/20 bg-[#19283A] text-[#94A3B8] hover:text-[#F1F5F9]"
+                      ? "border-[#FAFAFA]/60 bg-[#FAFAFA]/15 text-[#FAFAFA]"
+                      : "border-[#27272A] bg-[#18181B] text-[#A1A1AA] hover:text-[#FAFAFA]"
                   }`}
                 >
                   {stn.code}
@@ -379,12 +379,12 @@ export function DashboardCommandCentre({
               <ElevatedCard className="p-4">
                 <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                   <div className="flex items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#53B8E8]/30 bg-[#53B8E8]/10 text-[#53B8E8]">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#A1A1AA]/30 bg-[#A1A1AA]/10 text-[#A1A1AA]">
                       <MapPin className="h-5 w-5" />
                     </div>
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-semibold text-[#F1F5F9]">
+                        <h3 className="text-sm font-semibold text-[#FAFAFA]">
                           {selectedStation.name} ({selectedStation.code})
                         </h3>
                         {selectedWeather && (
@@ -401,7 +401,7 @@ export function DashboardCommandCentre({
                           </span>
                         )}
                       </div>
-                      <p className="mt-0.5 text-xs text-[#94A3B8]">
+                      <p className="mt-0.5 text-xs text-[#A1A1AA]">
                         {selectedStation.state} • Zone {selectedStation.zone} •
                         Default transfer {selectedStation.defaultTransferMinutes}m
                       </p>
@@ -409,29 +409,29 @@ export function DashboardCommandCentre({
                   </div>
 
                   {selectedWeather && (
-                    <div className="grid grid-cols-3 gap-4 rounded-lg border border-slate-400/15 bg-[#101827] px-3.5 py-2 text-xs">
+                    <div className="grid grid-cols-3 gap-4 rounded-lg border border-[#27272A] bg-[#09090B] px-3.5 py-2 text-xs">
                       <div>
-                        <span className="block text-[10px] text-[#94A3B8]">
+                        <span className="block text-[10px] text-[#A1A1AA]">
                           Visibility
                         </span>
-                        <span className="font-mono font-semibold text-[#F1F5F9]">
+                        <span className="font-mono font-semibold text-[#FAFAFA]">
                           {selectedWeather.fog.visibilityMeters}m
                         </span>
                       </div>
                       <div>
-                        <span className="block text-[10px] text-[#94A3B8]">
+                        <span className="block text-[10px] text-[#A1A1AA]">
                           Temp / Dew
                         </span>
-                        <span className="font-mono font-semibold text-[#F1F5F9]">
+                        <span className="font-mono font-semibold text-[#FAFAFA]">
                           {selectedWeather.temperatureC}° /{" "}
                           {selectedWeather.dewPointC}°
                         </span>
                       </div>
                       <div>
-                        <span className="block text-[10px] text-[#94A3B8]">
+                        <span className="block text-[10px] text-[#A1A1AA]">
                           Active Trains
                         </span>
-                        <span className="font-mono font-semibold text-[#00C2A8]">
+                        <span className="font-mono font-semibold text-[#FAFAFA]">
                           {stationTrains.length}
                         </span>
                       </div>
@@ -444,7 +444,7 @@ export function DashboardCommandCentre({
 
           {/* Critical Alerts Panel */}
           <Card className="flex flex-col xl:col-span-4 min-w-0">
-            <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-slate-400/15 pb-3">
+            <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-[#27272A] pb-3">
               <div>
                 <CardTitle className="flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 text-rose-400" />
@@ -464,18 +464,18 @@ export function DashboardCommandCentre({
               {data.notifications.map((alert) => (
                 <div
                   key={alert.notificationId}
-                  className="rounded-xl border border-slate-400/15 bg-[#101827] p-3.5 space-y-2"
+                  className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <RiskBadge tier={alert.riskTier} compact />
-                    <span className="font-mono text-[10px] text-[#94A3B8]">
+                    <span className="font-mono text-[10px] text-[#A1A1AA]">
                       {alert.journeyId}
                     </span>
                   </div>
-                  <p className="text-xs font-semibold text-[#F1F5F9]">
+                  <p className="text-xs font-semibold text-[#FAFAFA]">
                     {alert.title}
                   </p>
-                  <p className="text-[11px] leading-relaxed text-[#94A3B8]">
+                  <p className="text-[11px] leading-relaxed text-[#A1A1AA]">
                     {alert.message}
                   </p>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -519,11 +519,11 @@ export function DashboardCommandCentre({
               <Card key={item.tier} className="flex flex-col justify-between p-4">
                 <div className="flex items-center justify-between">
                   <RiskBadge tier={item.tier} compact />
-                  <span className="font-mono text-2xl font-semibold text-[#F1F5F9]">
+                  <span className="font-mono text-2xl font-semibold text-[#FAFAFA]">
                     {item.count}
                   </span>
                 </div>
-                <p className="mt-3 text-xs text-[#94A3B8]">
+                <p className="mt-3 text-xs text-[#A1A1AA]">
                   {item.tier === "CRITICAL"
                     ? "Immediate reroute required"
                     : item.tier === "HIGH"
@@ -648,17 +648,17 @@ export function DashboardCommandCentre({
             {data.journeyRows.map((row) => (
               <div
                 key={row.journey.journeyId}
-                className="flex flex-col justify-between gap-3 rounded-xl border border-slate-400/15 bg-[#101827] p-4 sm:flex-row sm:items-center"
+                className="flex flex-col justify-between gap-3 rounded-xl border border-[#27272A] bg-[#09090B] p-4 sm:flex-row sm:items-center"
               >
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-[#F1F5F9]">
+                    <span className="text-sm font-semibold text-[#FAFAFA]">
                       {row.journey.originCode} → {row.journey.destinationCode}
                     </span>
                     <RiskBadge tier={row.worstRisk} compact />
                   </div>
-                  <p className="text-xs text-[#94A3B8]">{row.journey.label}</p>
-                  <p className="text-[11px] text-[#94A3B8]">
+                  <p className="text-xs text-[#A1A1AA]">{row.journey.label}</p>
+                  <p className="text-[11px] text-[#A1A1AA]">
                     {row.connectionCount} connection • Updated{" "}
                     {row.updatedAtIst}
                   </p>
@@ -686,7 +686,7 @@ export function DashboardCommandCentre({
           <CardHeader className="flex flex-row items-center justify-between gap-2">
             <div>
               <CardTitle className="flex items-center gap-2">
-                <Bell className="h-4 w-4 text-[#00C2A8]" />
+                <Bell className="h-4 w-4 text-[#FAFAFA]" />
                 Recent Notifications
               </CardTitle>
               <CardDescription>
@@ -704,18 +704,18 @@ export function DashboardCommandCentre({
               <Link
                 key={n.notificationId}
                 href={`/risk?journeyId=${encodeURIComponent(n.journeyId)}`}
-                className="block rounded-xl border border-slate-400/15 bg-[#101827] p-3.5 transition-colors hover:border-[#00C2A8]/40"
+                className="block rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 transition-colors hover:border-[#FAFAFA]/40"
               >
                 <div className="flex items-center justify-between gap-2">
                   <RiskBadge tier={n.riskTier} compact />
-                  <span className="text-[11px] text-[#53B8E8]">
+                  <span className="text-[11px] text-[#A1A1AA]">
                     Inspect Risk →
                   </span>
                 </div>
-                <p className="mt-2 text-xs font-semibold text-[#F1F5F9]">
+                <p className="mt-2 text-xs font-semibold text-[#FAFAFA]">
                   {n.title}
                 </p>
-                <p className="mt-1 line-clamp-2 text-[11px] text-[#94A3B8]">
+                <p className="mt-1 line-clamp-2 text-[11px] text-[#A1A1AA]">
                   {n.recommendedAction}
                 </p>
               </Link>

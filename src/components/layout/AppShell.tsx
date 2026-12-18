@@ -54,7 +54,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <ToastProvider>
-      <div className="flex min-h-screen w-full bg-[#101827] text-[#F1F5F9]">
+      <div className="flex min-h-screen w-full bg-[#09090B] text-[#FAFAFA]">
         <Sidebar
           collapsed={sidebarCollapsed}
           onToggleCollapse={handleToggleCollapse}

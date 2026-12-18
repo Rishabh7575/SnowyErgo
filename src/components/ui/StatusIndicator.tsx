@@ -20,28 +20,28 @@ const STATUS_META: Record<
 > = {
   NOMINAL: {
     defaultLabel: "Operational",
-    dotClass: "bg-emerald-400",
-    textClass: "text-emerald-300",
+    dotClass: "bg-[#22C55E]",
+    textClass: "text-[#22C55E]",
   },
   SIMULATED: {
     defaultLabel: "Simulated Mode",
-    dotClass: "bg-[#53B8E8]",
-    textClass: "text-[#53B8E8]",
+    dotClass: "bg-[#F59E0B]",
+    textClass: "text-[#A1A1AA]",
   },
   DEGRADED: {
     defaultLabel: "Degraded",
-    dotClass: "bg-amber-400",
-    textClass: "text-amber-300",
+    dotClass: "bg-[#F59E0B]",
+    textClass: "text-[#F59E0B]",
   },
   STALE: {
     defaultLabel: "Stale Data",
     dotClass: "bg-orange-400",
-    textClass: "text-orange-300",
+    textClass: "text-orange-400",
   },
   OFFLINE: {
     defaultLabel: "Offline",
-    dotClass: "bg-rose-400",
-    textClass: "text-rose-300",
+    dotClass: "bg-[#EF4444]",
+    textClass: "text-[#EF4444]",
   },
 };
 
@@ -65,7 +65,7 @@ export function StatusIndicator({
         {pulse && (
           <span
             className={cn(
-              "absolute inline-flex h-full w-full animate-ping rounded-full opacity-60",
+              "absolute inline-flex h-full w-full animate-ping rounded-full opacity-55",
               meta.dotClass,
             )}
           />

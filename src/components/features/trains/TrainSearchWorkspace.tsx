@@ -333,10 +333,10 @@ export function TrainSearchWorkspace({
   return (
     <div className="space-y-6">
       {/* Honest Demo Banner */}
-      <div className="flex flex-col justify-between gap-2 rounded-xl border border-[#53B8E8]/30 bg-[#131F30] px-4 py-3 sm:flex-row sm:items-center">
+      <div className="flex flex-col justify-between gap-2 rounded-xl border border-[#A1A1AA]/30 bg-[#111113] px-4 py-3 sm:flex-row sm:items-center">
         <div className="flex items-center gap-2.5">
           <StatusIndicator status="SIMULATED" />
-          <span className="text-xs font-semibold text-[#F1F5F9]">
+          <span className="text-xs font-semibold text-[#FAFAFA]">
             DEMONSTRATION ENVIRONMENT — SIMULATED TRAIN TELEMETRY
           </span>
         </div>
@@ -344,13 +344,13 @@ export function TrainSearchWorkspace({
       </div>
 
       {/* 1. Search Hero */}
-      <Card className="border-slate-400/20 bg-gradient-to-br from-[#131F30] via-[#131F30] to-[#19283A] p-5 sm:p-6">
+      <Card className="border-[#27272A] bg-[#111113] p-5 sm:p-6">
         <div className="mb-4 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-lg font-semibold tracking-tight text-[#F1F5F9]">
+            <h2 className="text-lg font-semibold tracking-tight text-[#FAFAFA]">
               Discover Corridor Trains &amp; Fog Exposure
             </h2>
-            <p className="text-xs text-[#94A3B8]">
+            <p className="text-xs text-[#A1A1AA]">
               Search simulated winter schedules across Northern &amp; Eastern
               Indian junctions. No ticket booking or live IRCTC claims.
             </p>
@@ -366,7 +366,7 @@ export function TrainSearchWorkspace({
         >
           <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
             <div className="md:col-span-3">
-              <label className="mb-1.5 block text-xs font-medium text-[#94A3B8]">
+              <label className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
                 Train Number or Name
               </label>
               <SearchInput
@@ -413,7 +413,7 @@ export function TrainSearchWorkspace({
             <div className="md:col-span-2">
               <label
                 htmlFor="train-search-date"
-                className="mb-1.5 block text-xs font-medium text-[#94A3B8]"
+                className="mb-1.5 block text-xs font-medium text-[#A1A1AA]"
               >
                 Journey Date
               </label>
@@ -422,7 +422,7 @@ export function TrainSearchWorkspace({
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="h-10 w-full rounded-lg border border-slate-400/20 bg-[#19283A] px-3 text-sm text-[#F1F5F9] focus:border-[#00C2A8]/60 focus:outline-none focus:ring-2 focus:ring-[#00C2A8]/25"
+                className="h-10 w-full rounded-lg border border-[#27272A] bg-[#18181B] px-3 text-sm text-[#FAFAFA] focus:border-[#FAFAFA]/60 focus:outline-none focus:ring-2 focus:ring-[#FAFAFA]/25"
               />
             </div>
           </div>
@@ -430,7 +430,7 @@ export function TrainSearchWorkspace({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               {recentSearches.length > 0 && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-[#94A3B8]">
+                <span className="inline-flex items-center gap-1 text-[11px] text-[#A1A1AA]">
                   <History className="h-3.5 w-3.5" />
                   Recent:
                 </span>
@@ -451,7 +451,7 @@ export function TrainSearchWorkspace({
                       date: item.date ?? date,
                     });
                   }}
-                  className="rounded-full border border-slate-400/20 bg-[#101827] px-2.5 py-1 text-[11px] text-[#94A3B8] transition-colors hover:border-[#00C2A8]/40 hover:text-[#F1F5F9] cursor-pointer"
+                  className="rounded-full border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-[11px] text-[#A1A1AA] transition-colors hover:border-[#FAFAFA]/40 hover:text-[#FAFAFA] cursor-pointer"
                 >
                   {item.label}
                 </button>
@@ -483,9 +483,9 @@ export function TrainSearchWorkspace({
       </Card>
 
       {/* Filter & Sort Controls */}
-      <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-400/15 bg-[#131F30] p-4 lg:flex-row lg:items-center">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A3B8]">
-          <span className="font-semibold text-[#F1F5F9]">
+      <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#27272A] bg-[#111113] p-4 lg:flex-row lg:items-center">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[#A1A1AA]">
+          <span className="font-semibold text-[#FAFAFA]">
             {data.totalCount} train{data.totalCount === 1 ? "" : "s"} found
           </span>
           <span>•</span>
@@ -596,7 +596,7 @@ export function TrainSearchWorkspace({
                       key={train.trainId}
                       interactive
                       className={
-                        isPreviewed ? "border-[#00C2A8]/50 bg-[#162438]" : undefined
+                        isPreviewed ? "border-[#FAFAFA]/50 bg-[#18181B]" : undefined
                       }
                     >
                       <CardContent className="p-4 sm:p-5">
@@ -605,7 +605,7 @@ export function TrainSearchWorkspace({
                             <div className="flex flex-wrap items-center gap-2">
                               <Link
                                 href={`/trains/${encodeURIComponent(train.trainId)}`}
-                                className="font-mono text-xs font-semibold text-[#53B8E8] hover:underline"
+                                className="font-mono text-xs font-semibold text-[#A1A1AA] hover:underline"
                               >
                                 {train.trainNumber}
                               </Link>
@@ -621,11 +621,11 @@ export function TrainSearchWorkspace({
                             </div>
                             <Link
                               href={`/trains/${encodeURIComponent(train.trainId)}`}
-                              className="block text-base font-semibold text-[#F1F5F9] hover:text-[#00C2A8]"
+                              className="block text-base font-semibold text-[#FAFAFA] hover:text-[#FAFAFA]"
                             >
                               {train.trainName}
                             </Link>
-                            <p className="text-xs text-[#94A3B8]">
+                            <p className="text-xs text-[#A1A1AA]">
                               {train.corridorName}
                             </p>
                           </div>
@@ -642,43 +642,43 @@ export function TrainSearchWorkspace({
                             >
                               +{train.delayMinutes}m delay
                             </p>
-                            <p className="text-[11px] text-[#94A3B8]">
+                            <p className="text-[11px] text-[#A1A1AA]">
                               Freshness: {train.freshnessLabel}
                             </p>
                           </div>
                         </div>
 
                         {/* Schedule Strip */}
-                        <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl border border-slate-400/15 bg-[#101827] p-3 text-xs">
+                        <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl border border-[#27272A] bg-[#09090B] p-3 text-xs">
                           <div>
-                            <p className="font-mono font-semibold text-[#F1F5F9]">
+                            <p className="font-mono font-semibold text-[#FAFAFA]">
                               {train.originCode}
                             </p>
-                            <p className="text-[11px] text-[#94A3B8]">
+                            <p className="text-[11px] text-[#A1A1AA]">
                               Dep {train.scheduledDepartureIst}
                             </p>
-                            <p className="text-[10px] text-[#53B8E8]">
+                            <p className="text-[10px] text-[#A1A1AA]">
                               Est {train.estimatedDepartureIst}
                             </p>
                           </div>
 
                           <div className="flex flex-col items-center justify-center text-center">
-                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#F1F5F9]">
-                              <Clock className="h-3 w-3 text-[#00C2A8]" />
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#FAFAFA]">
+                              <Clock className="h-3 w-3 text-[#FAFAFA]" />
                               {Math.floor(train.durationMinutes / 60)}h{" "}
                               {train.durationMinutes % 60}m
                             </span>
-                            <span className="text-[10px] text-[#94A3B8]">
+                            <span className="text-[10px] text-[#A1A1AA]">
                               {train.intermediateStopsCount} intermediate stop
                               {train.intermediateStopsCount === 1 ? "" : "s"}
                             </span>
                           </div>
 
                           <div className="text-right">
-                            <p className="font-mono font-semibold text-[#F1F5F9]">
+                            <p className="font-mono font-semibold text-[#FAFAFA]">
                               {train.destinationCode}
                             </p>
-                            <p className="text-[11px] text-[#94A3B8]">
+                            <p className="text-[11px] text-[#A1A1AA]">
                               Arr {train.scheduledArrivalIst}
                             </p>
                             <p className="text-[10px] text-amber-300">
@@ -725,8 +725,8 @@ export function TrainSearchWorkspace({
               </div>
 
               {totalPages > 1 && (
-                <div className="flex items-center justify-between rounded-xl border border-slate-400/15 bg-[#131F30] px-4 py-2.5 text-xs">
-                  <span className="text-[#94A3B8]">
+                <div className="flex items-center justify-between rounded-xl border border-[#27272A] bg-[#111113] px-4 py-2.5 text-xs">
+                  <span className="text-[#A1A1AA]">
                     Page {page} of {totalPages}
                   </span>
                   <div className="flex items-center gap-2">
@@ -761,7 +761,7 @@ export function TrainSearchWorkspace({
             <CardHeader>
               <div className="flex items-center justify-between gap-2">
                 <CardTitle className="flex items-center gap-2">
-                  <TrainFront className="h-4 w-4 text-[#00C2A8]" />
+                  <TrainFront className="h-4 w-4 text-[#FAFAFA]" />
                   {previewTrain
                     ? `${previewTrain.trainNumber} Route Overlay`
                     : "Corridor Route Map"}
@@ -782,13 +782,13 @@ export function TrainSearchWorkspace({
                 heightClass="h-[360px]"
               />
               {previewTrain && (
-                <div className="flex items-center justify-between rounded-lg border border-slate-400/15 bg-[#101827] px-3 py-2 text-xs">
-                  <span className="text-[#94A3B8]">
+                <div className="flex items-center justify-between rounded-lg border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs">
+                  <span className="text-[#A1A1AA]">
                     Inspect full stop-by-stop delays &amp; fog conditions
                   </span>
                   <Link
                     href={`/trains/${encodeURIComponent(previewTrain.trainId)}`}
-                    className="font-medium text-[#00C2A8] hover:underline"
+                    className="font-medium text-[#FAFAFA] hover:underline"
                   >
                     Open Profile →
                   </Link>

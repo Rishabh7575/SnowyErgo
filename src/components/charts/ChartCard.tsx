@@ -74,9 +74,9 @@ export function CustomChartTooltip({
   }
 
   return (
-    <div className="rounded-xl border border-slate-400/20 bg-[#19283A] px-3 py-2 text-xs shadow-xl">
+    <div className="rounded-lg border border-[#27272A] bg-[#18181B] px-3 py-2 text-xs shadow-xl">
       {label && (
-        <p className="mb-1.5 font-semibold text-[#F1F5F9]">{label}</p>
+        <p className="mb-1.5 font-semibold text-[#FAFAFA]">{label}</p>
       )}
       <div className="space-y-1">
         {payload.map((entry, idx) => (
@@ -84,14 +84,14 @@ export function CustomChartTooltip({
             key={`${entry.name ?? "series"}-${idx}`}
             className="flex items-center justify-between gap-4"
           >
-            <span className="flex items-center gap-1.5 text-[#94A3B8]">
+            <span className="flex items-center gap-1.5 text-[#A1A1AA]">
               <span
                 className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: entry.color ?? "#00C2A8" }}
+                style={{ backgroundColor: entry.color ?? "#FAFAFA" }}
               />
               {entry.name}
             </span>
-            <span className="font-mono font-medium text-[#F1F5F9] tabular-nums">
+            <span className="font-mono font-medium text-[#FAFAFA] tabular-nums">
               {entry.value}
               {entry.unit ?? valueSuffix}
             </span>

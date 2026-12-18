@@ -42,7 +42,7 @@ export function Drawer({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/75 backdrop-blur-xs"
             aria-hidden="true"
           />
           <motion.aside
@@ -54,21 +54,21 @@ export function Drawer({
             exit={{ x: initialX }}
             transition={{ type: "spring", stiffness: 340, damping: 34 }}
             className={cn(
-              "relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-slate-400/15 bg-[#131F30] shadow-2xl",
+              "relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-[#27272A] bg-[#111113] shadow-2xl",
               side === "left" ? "mr-auto border-r" : "ml-auto border-l",
               className,
             )}
           >
             {title && (
-              <div className="flex items-center justify-between border-b border-slate-400/15 px-4 py-3.5">
-                <span className="text-sm font-semibold text-[#F1F5F9]">
+              <div className="flex items-center justify-between border-b border-[#27272A] px-4 py-3.5">
+                <span className="text-sm font-semibold text-[#FAFAFA]">
                   {title}
                 </span>
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label="Close drawer"
-                  className="rounded-lg p-1.5 text-[#94A3B8] hover:bg-slate-800 hover:text-[#F1F5F9] cursor-pointer"
+                  className="rounded-md p-1.5 text-[#A1A1AA] hover:bg-[#18181B] hover:text-[#FAFAFA] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>

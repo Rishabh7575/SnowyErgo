@@ -33,10 +33,10 @@ export function ModuleShellCard({
           <CardDescription>{phaseNote}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center justify-between gap-4">
-          <p className="max-w-2xl text-xs text-[#94A3B8]">
+          <p className="max-w-2xl text-xs text-[#A1A1AA]">
             Navigation, responsive layout, design tokens, and typography are
             active for this route. Core intelligence engines are already wired in{" "}
-            <code className="rounded bg-[#101827] px-1.5 py-0.5 font-mono text-[#53B8E8]">
+            <code className="rounded bg-[#09090B] px-1.5 py-0.5 font-mono text-[#A1A1AA]">
               src/lib/engines
             </code>
             .

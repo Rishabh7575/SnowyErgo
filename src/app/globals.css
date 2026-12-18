@@ -1,17 +1,19 @@
 @import "tailwindcss";
 
 :root {
-  --bg-canvas: #101827;
-  --bg-secondary: #131f30;
-  --bg-elevated: #19283a;
-  --accent-primary: #00c2a8;
-  --accent-secondary: #53b8e8;
-  --text-primary: #f1f5f9;
-  --text-muted: #94a3b8;
-  --border-subtle: rgba(148, 163, 184, 0.14);
-  --border-strong: rgba(148, 163, 184, 0.24);
-  --shadow-surface: 0 4px 20px -4px rgba(2, 6, 23, 0.45);
-  --shadow-elevated: 0 12px 32px -8px rgba(2, 6, 23, 0.65);
+  --bg-canvas: #09090b;
+  --bg-secondary: #111113;
+  --bg-elevated: #18181b;
+  --accent-primary: #ffffff;
+  --accent-secondary: #a1a1aa;
+  --text-primary: #fafafa;
+  --text-muted: #a1a1aa;
+  --text-subtle: #71717a;
+  --border-subtle: #27272a;
+  --border-strong: #3f3f46;
+  --signal-critical: #ef4444;
+  --signal-warning: #f59e0b;
+  --signal-safe: #22c55e;
 }
 
 @theme inline {
@@ -32,6 +34,7 @@ body {
   color: var(--text-primary);
   font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   overflow-x: hidden;
+  scroll-behavior: smooth;
 }
 
 /* Custom subtle dark scrollbars */
@@ -41,36 +44,36 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--bg-canvas);
+  background: #09090b;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: #27272a;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.36);
+  background: #3f3f46;
 }
 
 /* Leaflet dark surface overrides */
 .leaflet-container {
-  background: #0d1522;
+  background: #09090b;
   font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
 }
 
 .leaflet-popup-content-wrapper,
 .leaflet-popup-tip {
-  background: #19283a;
-  color: #f1f5f9;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  box-shadow: 0 12px 32px -8px rgba(2, 6, 23, 0.75);
+  background: #18181b;
+  color: #fafafa;
+  border: 1px solid #27272a;
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.75);
 }
 
 .leaflet-popup-close-button {
-  color: #94a3b8 !important;
+  color: #a1a1aa !important;
 }
 
 .leaflet-popup-close-button:hover {
-  color: #f1f5f9 !important;
+  color: #fafafa !important;
 }

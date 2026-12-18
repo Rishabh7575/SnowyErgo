@@ -19,18 +19,18 @@ export function ErrorState({
     <div
       role="alert"
       className={cn(
-        "flex flex-col items-start justify-between gap-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-5 sm:flex-row sm:items-center",
+        "flex flex-col items-start justify-between gap-4 rounded-lg border border-[#EF4444]/30 bg-[#EF4444]/10 p-4 sm:flex-row sm:items-center",
         className,
       )}
     >
       <div className="flex items-start gap-3">
         <AlertTriangle
-          className="mt-0.5 h-5 w-5 shrink-0 text-rose-400"
+          className="mt-0.5 h-5 w-5 shrink-0 text-[#EF4444]"
           aria-hidden="true"
         />
         <div>
-          <h3 className="text-sm font-semibold text-rose-200">{title}</h3>
-          <p className="mt-0.5 text-xs text-rose-200/80">{message}</p>
+          <h3 className="text-sm font-semibold text-[#FAFAFA]">{title}</h3>
+          <p className="mt-0.5 text-xs text-[#A1A1AA]">{message}</p>
         </div>
       </div>
       {onRetry && (

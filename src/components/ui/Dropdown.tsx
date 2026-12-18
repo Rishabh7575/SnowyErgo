@@ -72,7 +72,7 @@ export function Dropdown({
             exit={{ opacity: 0, y: 4, scale: 0.98 }}
             transition={{ duration: 0.14 }}
             className={cn(
-              "absolute z-50 mt-2 w-56 rounded-xl border border-slate-400/20 bg-[#19283A] p-1.5 shadow-[0_12px_32px_-8px_rgba(2,6,23,0.75)]",
+              "absolute z-50 mt-2 w-56 rounded-lg border border-[#27272A] bg-[#18181B] p-1.5 shadow-2xl",
               align === "right" ? "right-0" : "left-0",
             )}
           >
@@ -86,21 +86,21 @@ export function Dropdown({
                   setOpen(false);
                 }}
                 className={cn(
-                  "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors cursor-pointer",
+                  "flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors cursor-pointer",
                   item.danger
-                    ? "text-rose-300 hover:bg-rose-500/15"
-                    : "text-[#F1F5F9] hover:bg-slate-700/40",
+                    ? "text-[#EF4444] hover:bg-[#EF4444]/10"
+                    : "text-[#FAFAFA] hover:bg-[#27272A]/70",
                 )}
               >
                 {item.icon && (
-                  <span className="mt-0.5 shrink-0 text-[#94A3B8]">
+                  <span className="mt-0.5 shrink-0 text-[#A1A1AA]">
                     {item.icon}
                   </span>
                 )}
                 <span className="flex flex-col">
                   <span className="font-medium">{item.label}</span>
                   {item.description && (
-                    <span className="text-[11px] text-[#94A3B8]">
+                    <span className="text-[11px] text-[#71717A]">
                       {item.description}
                     </span>
                   )}

@@ -23,22 +23,22 @@ export interface ButtonProps
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-[#00C2A8] text-[#08121E] font-semibold hover:bg-[#14D4BA] active:bg-[#00AD96] shadow-sm shadow-[#00C2A8]/20",
+    "bg-[#FFFFFF] text-[#09090B] font-medium hover:bg-[#E4E4E7] active:bg-[#D4D4D8]",
   secondary:
-    "bg-[#19283A] text-[#F1F5F9] border border-slate-400/20 hover:bg-[#213349] hover:border-slate-400/35",
+    "bg-transparent text-[#FAFAFA] border border-[#27272A] hover:bg-[#18181B] hover:border-[#3F3F46]",
   outline:
-    "bg-transparent text-[#F1F5F9] border border-slate-400/25 hover:bg-[#19283A]/70 hover:border-slate-300/40",
+    "bg-transparent text-[#FAFAFA] border border-[#27272A] hover:bg-[#18181B] hover:border-[#3F3F46]",
   ghost:
-    "bg-transparent text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-slate-800/60",
+    "bg-transparent text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-[#18181B]",
   danger:
-    "bg-rose-500/15 text-rose-300 border border-rose-500/35 hover:bg-rose-500/25",
+    "bg-[#EF4444]/10 text-[#EF4444] border border-[#EF4444]/30 hover:bg-[#EF4444]/20",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: "h-8 px-3 text-xs rounded-lg gap-1.5",
-  md: "h-9 px-4 text-sm rounded-lg gap-2",
-  lg: "h-11 px-5 text-sm rounded-xl gap-2",
-  icon: "h-9 w-9 rounded-lg justify-center",
+  sm: "h-8 px-3 text-xs rounded-md gap-1.5",
+  md: "h-9 px-4 text-sm rounded-md gap-2",
+  lg: "h-10 px-5 text-sm rounded-md gap-2",
+  icon: "h-9 w-9 rounded-md justify-center",
 };
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -65,7 +65,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         type={type}
         disabled={isDisabled}
         className={cn(
-          "inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C2A8]/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#101827] disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
+          "inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAFAFA]/40 focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090B] disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
           VARIANT_CLASSES[variant],
           SIZE_CLASSES[size],
           className,

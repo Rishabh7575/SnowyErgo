@@ -42,14 +42,13 @@ export function Topbar({
   }
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-400/15 bg-[#101827]/95 px-4 backdrop-blur-sm sm:px-6">
-      {/* Left: Mobile Menu + Breadcrumbs + Title */}
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[#27272A] bg-[#09090B]/90 px-4 backdrop-blur-sm sm:px-6">
       <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
           onClick={onOpenMobileMenu}
           aria-label="Open navigation menu"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-400/20 bg-[#19283A] text-[#F1F5F9] hover:border-slate-300/35 lg:hidden cursor-pointer"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#27272A] bg-[#18181B] text-[#FAFAFA] hover:border-[#3F3F46] lg:hidden cursor-pointer"
         >
           <Menu className="h-5 w-5" />
         </button>
@@ -57,23 +56,22 @@ export function Topbar({
         <div className="min-w-0">
           <nav
             aria-label="Breadcrumb"
-            className="hidden items-center gap-1 text-[11px] text-[#94A3B8] sm:flex"
+            className="hidden items-center gap-1 text-[11px] text-[#71717A] sm:flex"
           >
-            <Link href="/dashboard" className="hover:text-[#F1F5F9]">
+            <Link href="/dashboard" className="hover:text-[#FAFAFA]">
               FogRoute
             </Link>
             <ChevronRight className="h-3 w-3" aria-hidden="true" />
             <span>{groupLabel}</span>
             <ChevronRight className="h-3 w-3" aria-hidden="true" />
-            <span className="font-medium text-[#53B8E8]">{pageTitle}</span>
+            <span className="font-medium text-[#FAFAFA]">{pageTitle}</span>
           </nav>
-          <h1 className="truncate text-sm font-semibold tracking-tight text-[#F1F5F9] sm:text-base">
+          <h1 className="truncate text-sm font-semibold tracking-tight text-[#FAFAFA] sm:text-base">
             {pageTitle}
           </h1>
         </div>
       </div>
 
-      {/* Right: Search + Status + Notifications + Profile */}
       <div className="flex items-center gap-2 sm:gap-3">
         <form onSubmit={handleSearchSubmit} className="hidden md:block md:w-64">
           <SearchInput
@@ -84,18 +82,18 @@ export function Topbar({
           />
         </form>
 
-        <div className="hidden rounded-lg border border-slate-400/15 bg-[#131F30] px-2.5 py-1.5 sm:block">
+        <div className="hidden rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1.5 sm:block">
           <StatusIndicator status="SIMULATED" label="Seeded Mode" />
         </div>
 
         <Link
           href="/notifications"
           aria-label="Open notification centre"
-          className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-slate-400/20 bg-[#19283A] text-[#94A3B8] transition-colors hover:border-slate-300/35 hover:text-[#F1F5F9]"
+          className="relative flex h-9 w-9 items-center justify-center rounded-md border border-[#27272A] bg-[#18181B] text-[#A1A1AA] transition-colors hover:border-[#3F3F46] hover:text-[#FAFAFA]"
         >
           <Bell className="h-4 w-4" aria-hidden="true" />
           {unreadNotificationsCount > 0 && (
-            <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00C2A8] px-1 text-[10px] font-bold text-[#08121E]">
+            <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#FAFAFA] px-1 text-[10px] font-bold text-[#09090B] tabular-nums">
               {unreadNotificationsCount}
             </span>
           )}
@@ -106,9 +104,9 @@ export function Topbar({
             <button
               type="button"
               aria-label="User profile menu"
-              className="flex h-9 items-center gap-2 rounded-lg border border-slate-400/20 bg-[#19283A] px-2.5 text-xs font-medium text-[#F1F5F9] transition-colors hover:border-slate-300/35 cursor-pointer"
+              className="flex h-9 items-center gap-2 rounded-md border border-[#27272A] bg-[#18181B] px-2.5 text-xs font-medium text-[#FAFAFA] transition-colors hover:border-[#3F3F46] cursor-pointer"
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#00C2A8]/20 text-[#00C2A8]">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#27272A] text-[#FAFAFA]">
                 <User className="h-3.5 w-3.5" />
               </span>
               <span className="hidden sm:inline">Demo Ops</span>
@@ -118,7 +116,7 @@ export function Topbar({
             {
               id: "profile",
               label: "Passenger Profile",
-              description: "Home hub: PNBE • Buffer: 20m",
+              description: "Home hub: PNBE, Buffer: 20m",
               icon: <User className="h-3.5 w-3.5" />,
               onSelect: () => router.push("/settings"),
             },

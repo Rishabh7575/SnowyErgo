@@ -111,13 +111,13 @@ export function StationAutocomplete({
     <div ref={containerRef} className="relative flex flex-col gap-1.5">
       <label
         htmlFor={inputId}
-        className="text-xs font-medium text-[#94A3B8]"
+        className="text-xs font-medium text-[#A1A1AA]"
       >
         {label}
       </label>
       <div className="relative flex items-center">
         <MapPin
-          className="pointer-events-none absolute left-3 h-4 w-4 text-[#53B8E8]"
+          className="pointer-events-none absolute left-3 h-4 w-4 text-[#A1A1AA]"
           aria-hidden="true"
         />
         <input
@@ -148,14 +148,14 @@ export function StationAutocomplete({
           }}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="h-10 w-full rounded-lg border border-slate-400/20 bg-[#19283A] pr-8 pl-9 text-sm text-[#F1F5F9] placeholder:text-[#94A3B8]/65 focus:border-[#00C2A8]/60 focus:outline-none focus:ring-2 focus:ring-[#00C2A8]/25"
+          className="h-10 w-full rounded-lg border border-[#27272A] bg-[#18181B] pr-8 pl-9 text-sm text-[#FAFAFA] placeholder:text-[#A1A1AA]/65 focus:border-[#FAFAFA]/60 focus:outline-none focus:ring-2 focus:ring-[#FAFAFA]/25"
         />
         {(inputText.length > 0 || value.length > 0) && (
           <button
             type="button"
             onClick={clearSelection}
             aria-label={`Clear ${label}`}
-            className="absolute right-2 rounded p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
+            className="absolute right-2 rounded p-1 text-[#A1A1AA] hover:text-[#FAFAFA] cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -166,10 +166,10 @@ export function StationAutocomplete({
         <ul
           id={listboxId}
           role="listbox"
-          className="absolute top-full right-0 left-0 z-40 mt-1.5 max-h-60 overflow-y-auto rounded-xl border border-slate-400/20 bg-[#19283A] p-1 shadow-2xl"
+          className="absolute top-full right-0 left-0 z-40 mt-1.5 max-h-60 overflow-y-auto rounded-xl border border-[#27272A] bg-[#18181B] p-1 shadow-2xl"
         >
           {filtered.length === 0 ? (
-            <li className="px-3 py-2 text-xs text-[#94A3B8]">
+            <li className="px-3 py-2 text-xs text-[#A1A1AA]">
               No matching stations in corridor dataset
             </li>
           ) : (
@@ -190,19 +190,19 @@ export function StationAutocomplete({
                   className={cn(
                     "flex items-center justify-between rounded-lg px-3 py-2 text-xs cursor-pointer",
                     active
-                      ? "bg-[#131F30] text-[#F1F5F9]"
-                      : "text-[#94A3B8] hover:bg-[#131F30]/60",
+                      ? "bg-[#111113] text-[#FAFAFA]"
+                      : "text-[#A1A1AA] hover:bg-[#111113]/60",
                   )}
                 >
                   <div>
-                    <span className="font-semibold text-[#F1F5F9]">
+                    <span className="font-semibold text-[#FAFAFA]">
                       {station.name}
                     </span>
-                    <span className="ml-2 text-[11px] text-[#94A3B8]">
+                    <span className="ml-2 text-[11px] text-[#A1A1AA]">
                       {station.state} ({station.zone})
                     </span>
                   </div>
-                  <span className="rounded bg-[#101827] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#53B8E8]">
+                  <span className="rounded bg-[#09090B] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#A1A1AA]">
                     {station.code}
                   </span>
                 </li>

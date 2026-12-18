@@ -12,11 +12,11 @@ export interface ProgressIndicatorProps {
 }
 
 const TONE_CLASSES: Record<ProgressTone, string> = {
-  accent: "bg-[#00C2A8]",
-  low: "bg-emerald-400",
-  moderate: "bg-amber-400",
+  accent: "bg-[#FAFAFA]",
+  low: "bg-[#22C55E]",
+  moderate: "bg-[#F59E0B]",
   high: "bg-orange-400",
-  critical: "bg-rose-500",
+  critical: "bg-[#EF4444]",
 };
 
 export function ProgressIndicator({
@@ -34,9 +34,9 @@ export function ProgressIndicator({
     <div className={cn("flex flex-col gap-1.5", className)}>
       {(label || showValue) && (
         <div className="flex items-center justify-between text-xs">
-          {label && <span className="text-[#94A3B8]">{label}</span>}
+          {label && <span className="text-[#A1A1AA]">{label}</span>}
           {showValue && (
-            <span className="font-medium text-[#F1F5F9] tabular-nums">
+            <span className="font-mono font-medium text-[#FAFAFA] tabular-nums">
               {Math.round(percentage)}%
             </span>
           )}
@@ -47,7 +47,7 @@ export function ProgressIndicator({
         aria-valuenow={Math.round(percentage)}
         aria-valuemin={0}
         aria-valuemax={100}
-        className="h-2 w-full overflow-hidden rounded-full bg-slate-800/90"
+        className="h-1.5 w-full overflow-hidden rounded-full bg-[#27272A]"
       >
         <div
           className={cn(

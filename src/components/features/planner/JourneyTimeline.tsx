@@ -49,19 +49,19 @@ export function JourneyTimeline({
           return (
             <React.Fragment key={leg.legId}>
               {/* Leg Node */}
-              <div className="flex-1 rounded-xl border border-slate-400/20 bg-[#101827] p-3.5">
+              <div className="flex-1 rounded-xl border border-[#27272A] bg-[#09090B] p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
-                      <TrainFront className="h-4 w-4 text-[#53B8E8]" />
-                      <span className="font-mono text-xs font-semibold text-[#53B8E8]">
+                      <TrainFront className="h-4 w-4 text-[#A1A1AA]" />
+                      <span className="font-mono text-xs font-semibold text-[#A1A1AA]">
                         {leg.trainNumber}
                       </span>
-                      <span className="text-[11px] text-[#94A3B8]">
+                      <span className="text-[11px] text-[#A1A1AA]">
                         Leg {idx + 1}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs font-semibold text-[#F1F5F9]">
+                    <p className="mt-1 text-xs font-semibold text-[#FAFAFA]">
                       {leg.originCode} → {leg.destinationCode}
                     </p>
                   </div>
@@ -71,7 +71,7 @@ export function JourneyTimeline({
                     onClick={() => toggleLeg(leg.legId)}
                     aria-expanded={expanded}
                     aria-label={`Toggle details for ${leg.trainNumber}`}
-                    className="rounded-lg border border-slate-400/15 bg-[#19283A] p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
+                    className="rounded-lg border border-[#27272A] bg-[#18181B] p-1 text-[#A1A1AA] hover:text-[#FAFAFA] cursor-pointer"
                   >
                     {expanded ? (
                       <ChevronUp className="h-3.5 w-3.5" />
@@ -83,15 +83,15 @@ export function JourneyTimeline({
 
                 <div className="mt-3 flex items-center justify-between text-xs">
                   <div>
-                    <span className="block text-[10px] text-[#94A3B8]">
+                    <span className="block text-[10px] text-[#A1A1AA]">
                       Departs
                     </span>
-                    <span className="font-mono text-[#F1F5F9]">
+                    <span className="font-mono text-[#FAFAFA]">
                       {formatIstTime(leg.scheduledDepartureIso)}
                     </span>
                   </div>
                   <div className="text-right">
-                    <span className="block text-[10px] text-[#94A3B8]">
+                    <span className="block text-[10px] text-[#A1A1AA]">
                       Projected Arr
                     </span>
                     <span className="font-mono text-amber-300">
@@ -101,13 +101,13 @@ export function JourneyTimeline({
                 </div>
 
                 {expanded && (
-                  <div className="mt-3 space-y-1.5 border-t border-slate-400/15 pt-2.5 text-[11px] text-[#94A3B8]">
-                    <p className="font-medium text-[#F1F5F9]">
+                  <div className="mt-3 space-y-1.5 border-t border-[#27272A] pt-2.5 text-[11px] text-[#A1A1AA]">
+                    <p className="font-medium text-[#FAFAFA]">
                       {leg.trainName}
                     </p>
                     <p>
                       Sched Arrival:{" "}
-                      <span className="font-mono text-[#F1F5F9]">
+                      <span className="font-mono text-[#FAFAFA]">
                         {formatIstTime(leg.scheduledArrivalIso)}
                       </span>{" "}
                       • Delay:{" "}
@@ -127,21 +127,21 @@ export function JourneyTimeline({
 
               {/* Transfer Connector Node */}
               {connection && risk && (
-                <div className="flex flex-col justify-center rounded-xl border border-slate-400/15 bg-[#19283A]/70 p-3 lg:w-52 lg:shrink-0">
+                <div className="flex flex-col justify-center rounded-xl border border-[#27272A] bg-[#18181B]/70 p-3 lg:w-52 lg:shrink-0">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-[#F1F5F9]">
-                      <MapPin className="h-3.5 w-3.5 text-[#00C2A8]" />
+                    <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-[#FAFAFA]">
+                      <MapPin className="h-3.5 w-3.5 text-[#FAFAFA]" />
                       {connection.transferStationCode}
                     </span>
                     <RiskBadge tier={risk.riskTier} compact />
                   </div>
-                  <div className="mt-2 space-y-1 text-[11px] text-[#94A3B8]">
+                  <div className="mt-2 space-y-1 text-[11px] text-[#A1A1AA]">
                     <p className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-1">
                         <Footprints className="h-3 w-3" />
                         Min transfer
                       </span>
-                      <span className="font-mono text-[#F1F5F9]">
+                      <span className="font-mono text-[#FAFAFA]">
                         {risk.requiredTransferMinutes}m
                       </span>
                     </p>
