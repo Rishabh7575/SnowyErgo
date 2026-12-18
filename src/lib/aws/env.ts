@@ -14,7 +14,7 @@ const serverEnvSchema = z
       .enum(["development", "test", "production"])
       .default("development"),
     FOGROUTE_DATA_MODE: z.enum(["local", "aws"]).default("local"),
-    AWS_REGION: z.string().trim().min(1).default("ap-south-1"),
+    AWS_REGION: optionalNonEmpty,
     AWS_ACCESS_KEY_ID: optionalNonEmpty,
     AWS_SECRET_ACCESS_KEY: optionalNonEmpty,
     AWS_SESSION_TOKEN: optionalNonEmpty,
@@ -22,22 +22,17 @@ const serverEnvSchema = z
       .string()
       .trim()
       .min(1)
-      .default("FogRoute_Journeys"),
+      .default("FogRouteJourneys"),
     DYNAMODB_TABLE_TELEMETRY: z
       .string()
       .trim()
       .min(1)
-      .default("FogRoute_TelemetrySnapshots"),
+      .default("FogRouteTelemetry"),
     DYNAMODB_TABLE_NOTIFICATIONS: z
       .string()
       .trim()
       .min(1)
-      .default("FogRoute_Notifications"),
-    DYNAMODB_TABLE_SETTINGS: z
-      .string()
-      .trim()
-      .min(1)
-      .default("FogRoute_UserSettings"),
+      .default("FogRouteNotifications"),
     DYNAMODB_ENDPOINT: z
       .string()
       .trim()
@@ -48,7 +43,7 @@ const serverEnvSchema = z
       .string()
       .trim()
       .min(1)
-      .default("fogroute-events"),
+      .default("FogRouteEventBus"),
     EVENTBRIDGE_SOURCE: z
       .string()
       .trim()
@@ -67,6 +62,15 @@ const serverEnvSchema = z
           "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must either both be set or both be omitted (for IAM role auth).",
       });
     }
+
+    if (data.FOGROUTE_DATA_MODE === "aws" && !data.AWS_REGION) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["AWS_REGION"],
+        message:
+          "AWS_REGION (or AWS_DEFAULT_REGION) must be configured when FOGROUTE_DATA_MODE=aws.",
+      });
+    }
   });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -77,7 +81,7 @@ export function parseServerEnv(
   const result = serverEnvSchema.safeParse({
     NODE_ENV: rawEnv.NODE_ENV || undefined,
     FOGROUTE_DATA_MODE: rawEnv.FOGROUTE_DATA_MODE || undefined,
-    AWS_REGION: rawEnv.AWS_REGION || undefined,
+    AWS_REGION: rawEnv.AWS_REGION || rawEnv.AWS_DEFAULT_REGION || undefined,
     AWS_ACCESS_KEY_ID: rawEnv.AWS_ACCESS_KEY_ID,
     AWS_SECRET_ACCESS_KEY: rawEnv.AWS_SECRET_ACCESS_KEY,
     AWS_SESSION_TOKEN: rawEnv.AWS_SESSION_TOKEN,
@@ -85,7 +89,6 @@ export function parseServerEnv(
     DYNAMODB_TABLE_TELEMETRY: rawEnv.DYNAMODB_TABLE_TELEMETRY || undefined,
     DYNAMODB_TABLE_NOTIFICATIONS:
       rawEnv.DYNAMODB_TABLE_NOTIFICATIONS || undefined,
-    DYNAMODB_TABLE_SETTINGS: rawEnv.DYNAMODB_TABLE_SETTINGS || undefined,
     DYNAMODB_ENDPOINT: rawEnv.DYNAMODB_ENDPOINT,
     EVENTBRIDGE_BUS_NAME: rawEnv.EVENTBRIDGE_BUS_NAME || undefined,
     EVENTBRIDGE_SOURCE: rawEnv.EVENTBRIDGE_SOURCE || undefined,

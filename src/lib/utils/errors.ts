@@ -2,8 +2,12 @@ import { ZodError } from "zod";
 
 export type ErrorCode =
   | "VALIDATION_ERROR"
+  | "UNAUTHORIZED"
+  | "AUTH_NOT_CONFIGURED"
   | "NOT_FOUND"
+  | "CONFLICT"
   | "CONFIGURATION_ERROR"
+  | "PERSISTENCE_NOT_CONFIGURED"
   | "EXTERNAL_SERVICE_ERROR"
   | "INTERNAL_ERROR";
 
@@ -67,6 +71,30 @@ export class ExternalServiceError extends AppError {
     super(message, {
       code: "EXTERNAL_SERVICE_ERROR",
       statusCode: 502,
+      details,
+    });
+  }
+}
+
+export class UnauthorizedError extends AppError {
+  constructor(
+    message = "Authentication required",
+    code: "UNAUTHORIZED" | "AUTH_NOT_CONFIGURED" = "UNAUTHORIZED",
+    details?: unknown,
+  ) {
+    super(message, {
+      code,
+      statusCode: 401,
+      details,
+    });
+  }
+}
+
+export class ConflictError extends AppError {
+  constructor(message = "Resource state conflict", details?: unknown) {
+    super(message, {
+      code: "CONFLICT",
+      statusCode: 409,
       details,
     });
   }

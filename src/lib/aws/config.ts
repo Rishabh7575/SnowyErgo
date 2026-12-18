@@ -1,8 +1,9 @@
 import "server-only";
 import { getServerEnv, type ServerEnv } from "@/lib/aws/env";
+import { ConfigurationError } from "@/lib/utils/errors";
 
 export interface AwsSdkClientConfig {
-  region: string;
+  region?: string;
   endpoint?: string;
   credentials?: {
     accessKeyId: string;
@@ -15,7 +16,6 @@ export interface DynamoTableNames {
   journeys: string;
   telemetry: string;
   notifications: string;
-  settings: string;
 }
 
 export interface EventBridgeConfig {
@@ -25,7 +25,7 @@ export interface EventBridgeConfig {
 
 export interface SafeAwsConfigStatus {
   dataMode: ServerEnv["FOGROUTE_DATA_MODE"];
-  region: string;
+  region: string | null;
   hasExplicitCredentials: boolean;
   hasCustomDynamoEndpoint: boolean;
   tables: DynamoTableNames;
@@ -33,8 +33,14 @@ export interface SafeAwsConfigStatus {
 }
 
 export function buildAwsSdkClientConfig(env: ServerEnv): AwsSdkClientConfig {
+  if (env.FOGROUTE_DATA_MODE === "aws" && !env.AWS_REGION) {
+    throw new ConfigurationError(
+      "AWS_REGION must be configured when FOGROUTE_DATA_MODE=aws",
+    );
+  }
+
   const config: AwsSdkClientConfig = {
-    region: env.AWS_REGION,
+    ...(env.AWS_REGION ? { region: env.AWS_REGION } : {}),
   };
 
   if (env.DYNAMODB_ENDPOINT) {
@@ -65,7 +71,6 @@ export function getDynamoTableNames(
     journeys: env.DYNAMODB_TABLE_JOURNEYS,
     telemetry: env.DYNAMODB_TABLE_TELEMETRY,
     notifications: env.DYNAMODB_TABLE_NOTIFICATIONS,
-    settings: env.DYNAMODB_TABLE_SETTINGS,
   };
 }
 
@@ -86,7 +91,7 @@ export function getSafeAwsConfigStatus(
 ): SafeAwsConfigStatus {
   return {
     dataMode: env.FOGROUTE_DATA_MODE,
-    region: env.AWS_REGION,
+    region: env.AWS_REGION ?? null,
     hasExplicitCredentials: Boolean(
       env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY,
     ),
