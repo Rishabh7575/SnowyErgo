@@ -44,6 +44,10 @@ import {
   useToast,
 } from "@/components/ui";
 import { StationAutocomplete } from "@/components/features/trains/StationAutocomplete";
+import {
+  buildCsrfHeaders,
+  useAuthSession,
+} from "@/components/features/auth/AuthContext";
 import { ItineraryComparisonPanel } from "./ItineraryComparisonPanel";
 import { JourneyTimeline } from "./JourneyTimeline";
 
@@ -70,6 +74,7 @@ export function JourneyPlannerWorkspace({
   initialError = null,
 }: JourneyPlannerWorkspaceProps) {
   const { pushToast } = useToast();
+  const auth = useAuthSession();
 
   const [originCode, setOriginCode] = React.useState(
     initialPlan.query.originCode,
@@ -111,9 +116,11 @@ export function JourneyPlannerWorkspace({
   const [errorMessage, setErrorMessage] = React.useState<string | null>(
     initialError,
   );
-  const [persistenceNote, setPersistenceNote] = React.useState<string | null>(
-    null,
-  );
+  const [persistenceNote, setPersistenceNote] = React.useState<{
+    tone: "success" | "warning" | "auth";
+    title: string;
+    message: string;
+  } | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
 
   const selectedItinerary: PlannedItinerary | null =
@@ -232,7 +239,8 @@ export function JourneyPlannerWorkspace({
     try {
       const res = await fetch("/api/journeys", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        headers: buildCsrfHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           itineraryId: selectedItinerary.itineraryId,
           originCode: selectedItinerary.journey.originCode,
@@ -246,23 +254,69 @@ export function JourneyPlannerWorkspace({
       });
       const json = (await res.json()) as {
         ok: boolean;
-        error?: { message?: string };
+        data?: { created: boolean; eventId?: string };
+        error?: { code?: string; message?: string };
       };
       if (!res.ok || !json.ok) {
+        if (res.status === 401) {
+          const isAuthNotConfigured =
+            json.error?.code === "AUTH_NOT_CONFIGURED";
+          const msg =
+            json.error?.message ??
+            "Sign in with Amazon Cognito to save tracked journeys.";
+          setPersistenceNote({
+            tone: isAuthNotConfigured ? "warning" : "auth",
+            title: isAuthNotConfigured
+              ? "Authentication Not Configured"
+              : json.error?.code === "SESSION_EXPIRED"
+                ? "Session Expired"
+                : "Sign-In Required",
+            message: msg,
+          });
+          pushToast({
+            title: isAuthNotConfigured
+              ? "Authentication Not Configured"
+              : "Sign-In Required",
+            description: msg,
+            tone: "warning",
+          });
+          return;
+        }
         const msg =
           json.error?.message ??
           "AWS DynamoDB persistence is not configured yet.";
-        setPersistenceNote(msg);
+        setPersistenceNote({
+          tone: "warning",
+          title: "Persistence Not Yet Configured",
+          message: msg,
+        });
         pushToast({
           title: "AWS Persistence Not Yet Configured",
           description: msg,
           tone: "warning",
         });
+        return;
       }
+
+      const successMsg = json.data?.created
+        ? "Journey saved to Amazon DynamoDB and JourneyTracked event published."
+        : "Journey already tracked in Amazon DynamoDB.";
+      setPersistenceNote({
+        tone: "success",
+        title: "Journey Tracked in AWS",
+        message: successMsg,
+      });
+      pushToast({
+        title: "Journey Tracked",
+        description: successMsg,
+        tone: "success",
+      });
     } catch {
-      setPersistenceNote(
-        "Unable to reach /api/journeys persistence contract.",
-      );
+      setPersistenceNote({
+        tone: "warning",
+        title: "Persistence Request Failed",
+        message: "Unable to reach /api/journeys persistence contract.",
+      });
     } finally {
       setIsSaving(false);
     }
@@ -707,17 +761,33 @@ export function JourneyPlannerWorkspace({
               {persistenceNote && (
                 <div
                   role="status"
-                  className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-200"
+                  className={
+                    persistenceNote.tone === "success"
+                      ? "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-xs text-emerald-200"
+                      : "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-200"
+                  }
                 >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                  <div>
-                    <p className="font-semibold">
-                      Persistence Not Yet Configured
-                    </p>
-                    <p className="mt-0.5 text-amber-200/85">
-                      {persistenceNote}
-                    </p>
+                  <div className="flex items-start gap-2.5">
+                    {persistenceNote.tone === "success" ? (
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                    ) : (
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    )}
+                    <div>
+                      <p className="font-semibold">{persistenceNote.title}</p>
+                      <p className="mt-0.5 opacity-90">
+                        {persistenceNote.message}
+                      </p>
+                    </div>
                   </div>
+                  {persistenceNote.tone === "auth" && auth.authConfigured && (
+                    <Button
+                      size="sm"
+                      onClick={() => auth.signIn("/planner")}
+                    >
+                      Sign In with Cognito
+                    </Button>
+                  )}
                 </div>
               )}
 

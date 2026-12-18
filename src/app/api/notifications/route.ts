@@ -4,6 +4,7 @@ import {
   requireVerifiedSession,
   type SessionVerifier,
 } from "@/lib/aws/auth";
+import { rejectClientSuppliedUserIdentity } from "@/lib/aws/cognito";
 import {
   listUserNotifications,
   type DynamoDeps,
@@ -72,6 +73,7 @@ export function createNotificationsGetHandler(
 ) {
   return withApiErrorHandling(async (request: NextRequest) => {
     const env = (deps.getEnv ?? getServerEnv)();
+    rejectClientSuppliedUserIdentity(request);
     const sp = request.nextUrl.searchParams;
 
     const parsed = listNotificationsQuerySchema.safeParse({

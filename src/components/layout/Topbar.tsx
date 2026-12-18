@@ -6,10 +6,14 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Bell,
   ChevronRight,
+  LogIn,
+  LogOut,
   Menu,
+  RefreshCw,
   Settings,
   User,
 } from "lucide-react";
+import { useAuthSession } from "@/components/features/auth/AuthContext";
 import { getNavItemByPath } from "@/lib/navigation";
 import {
   Dropdown,
@@ -29,6 +33,17 @@ export function Topbar({
   const pathname = usePathname();
   const router = useRouter();
   const [searchQuery, setSearchQuery] = React.useState("");
+  const auth = useAuthSession();
+
+  const displayIdentity = auth.authenticated
+    ? (auth.user?.email ?? auth.user?.userId.slice(0, 10) ?? "Signed In")
+    : auth.expired
+      ? "Session Expired"
+      : auth.authConfigured
+        ? "Sign In"
+        : auth.dataMode === "aws"
+          ? "Auth Unconfigured"
+          : "Demo Ops";
 
   const activeItem = getNavItemByPath(pathname);
   const pageTitle = activeItem?.label ?? "FogRoute Platform";
@@ -83,7 +98,10 @@ export function Topbar({
         </form>
 
         <div className="hidden rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1.5 sm:block">
-          <StatusIndicator status="SIMULATED" label="Seeded Mode" />
+          <StatusIndicator
+            status={auth.dataMode === "aws" ? "NOMINAL" : "SIMULATED"}
+            label={auth.dataMode === "aws" ? "AWS Cognito Mode" : "Seeded Mode"}
+          />
         </div>
 
         <Link
@@ -109,21 +127,57 @@ export function Topbar({
               <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#27272A] text-[#FAFAFA]">
                 <User className="h-3.5 w-3.5" />
               </span>
-              <span className="hidden sm:inline">Demo Ops</span>
+              <span className="hidden max-w-[140px] truncate sm:inline">
+                {displayIdentity}
+              </span>
             </button>
           }
           items={[
-            {
-              id: "profile",
-              label: "Passenger Profile",
-              description: "Home hub: PNBE, Buffer: 20m",
-              icon: <User className="h-3.5 w-3.5" />,
-              onSelect: () => router.push("/settings"),
-            },
+            ...(auth.authenticated
+              ? [
+                  {
+                    id: "identity",
+                    label: auth.user?.email ?? "Cognito Passenger",
+                    description: `ID: ${auth.user?.userId ?? ""}`,
+                    icon: <User className="h-3.5 w-3.5" />,
+                    onSelect: () => router.push("/settings"),
+                  },
+                  {
+                    id: "refresh",
+                    label: "Refresh Session",
+                    description: "Rotate Cognito access token",
+                    icon: <RefreshCw className="h-3.5 w-3.5" />,
+                    onSelect: () => {
+                      void auth.refreshSession();
+                    },
+                  },
+                  {
+                    id: "sign-out",
+                    label: "Sign Out",
+                    description: "Clear secure cookies & Hosted UI",
+                    icon: <LogOut className="h-3.5 w-3.5" />,
+                    onSelect: () => {
+                      void auth.signOut();
+                    },
+                  },
+                ]
+              : auth.authConfigured
+                ? [
+                    {
+                      id: "sign-in",
+                      label: auth.expired
+                        ? "Session Expired — Sign In"
+                        : "Sign In with Cognito",
+                      description: "OAuth 2.0 PKCE authentication",
+                      icon: <LogIn className="h-3.5 w-3.5" />,
+                      onSelect: () => auth.signIn(pathname),
+                    },
+                  ]
+                : []),
             {
               id: "settings",
-              label: "Alert & Buffer Settings",
-              description: "Configure risk thresholds",
+              label: "Account & Buffer Settings",
+              description: "Auth status and risk thresholds",
               icon: <Settings className="h-3.5 w-3.5" />,
               onSelect: () => router.push("/settings"),
             },

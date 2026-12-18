@@ -4,6 +4,7 @@ import * as React from "react";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import { ToastProvider } from "@/components/ui/Toast";
+import { AuthProvider } from "@/components/features/auth/AuthContext";
 import { MobileNavDrawer } from "./MobileNavDrawer";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
@@ -54,7 +55,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <ToastProvider>
-      <div className="flex min-h-screen w-full bg-[#09090B] text-[#FAFAFA]">
+      <AuthProvider>
+        <div className="flex min-h-screen w-full bg-[#09090B] text-[#FAFAFA]">
         <Sidebar
           collapsed={sidebarCollapsed}
           onToggleCollapse={handleToggleCollapse}
@@ -79,6 +81,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </motion.main>
         </div>
       </div>
+      </AuthProvider>
     </ToastProvider>
   );
 }

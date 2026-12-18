@@ -55,14 +55,50 @@ infra/                  # Prepared for AWS SAM (template.yaml)
 ## Scripts
 
 - `npm run dev` — Start Next.js development server
-- `npm run build` — Build production Next.js bundle
+- `npm run build` — Build standard Next.js production bundle (`.next/`)
+- `npm run build:amplify` — Build AWS Amplify Gen 3 deployment bundle via `@aws-amplifygen3/adapter-nextjs` (`.amplify/`)
 - `npm run start` — Start production server
 - `npm run lint` — Run ESLint
 - `npm run typecheck` — Run TypeScript compiler check (`tsc --noEmit`)
 - `npm run test` — Run Vitest test suite
 
+## AWS Amplify Gen 3 Hosting vs. Legacy Amplify Hosting
+
+FogRoute targets **AWS Amplify Gen 3** for Next.js 16.5.3 SSR hosting while keeping the AWS SAM backend (`infra/template.yaml`) independently deployable:
+
+| Aspect | AWS Amplify Gen 3 (Primary) | Traditional Amplify Hosting (Legacy) |
+| :--- | :--- | :--- |
+| **Config file** | `amplify.jsonc` | `amplify.yml` (retained only for legacy fallback) |
+| **Build command** | `npx @aws-amplifygen3/adapter-nextjs build` (`1.1.0`) | `npm run build` |
+| **Build artifact** | `.amplify/` (`deployment-manifest.json`, `static/`, `compute/default/`) | `.next/` |
+| **Server runtime** | `NodeJs-24.x` (native Next.js 16.2+ deployment adapter) | `WEB_COMPUTE` (documented up to Next.js 12–15) |
+| **IAM access** | `aws amplifygen3 env edit --env production --role-arn <arn>` | Console SSR Compute Role (`AmplifySSRComputeRole`) |
+
+### Gen 3 Deployment Prerequisites
+
+1. **Deploy the AWS SAM backend independently:**
+   ```powershell
+   sam build --template-file infra/template.yaml
+   sam deploy --guided --template-file infra/template.yaml --profile fogroute
+   ```
+2. **Attach least-privilege IAM permissions to the Gen 3 environment:**
+   - Do **not** assume legacy `AmplifySSRComputeRole` applies automatically in Gen 3. Bind the IAM role via `aws amplifygen3 env edit --env production --role-arn <AmplifySSRComputeRoleArn>` (or Amplify Gen 3 Console -> Environment Settings -> Permissions) and verify whether your Gen 3 environment requires `amplify.amazonaws.com` or `amplifygen3.amazonaws.com` in the role trust policy.
+   - Never store `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` in frontend or `amplify.jsonc` env config.
+3. **Configure Server-Only Environment Variables in Amplify Gen 3:**
+   - `FOGROUTE_DATA_MODE=aws`
+   - `AWS_REGION=<your-deployed-region>`
+   - `DYNAMODB_TABLE_JOURNEYS=FogRouteJourneys`
+   - `DYNAMODB_TABLE_TELEMETRY=FogRouteTelemetry`
+   - `DYNAMODB_TABLE_NOTIFICATIONS=FogRouteNotifications`
+   - `EVENTBRIDGE_BUS_NAME=FogRouteEventBus`
+   - `EVENTBRIDGE_SOURCE=fogroute.platform`
+   - `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_DOMAIN`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI`
+4. **Register Production Cognito Callback URLs:**
+   - Once Amplify assigns the production domain, re-run `sam deploy` with `CognitoCallbackUrls` and `CognitoLogoutUrls` including both `http://localhost:3000/...` and your `https://...` Amplify URL. See [infra/README.md](infra/README.md) for full steps.
+
 ## Environment & Security Rules
 
-- All AWS configuration (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, DynamoDB table names, EventBridge bus name) lives exclusively in server-only modules (`src/lib/aws/env.ts`, `src/lib/aws/config.ts`) guarded with `server-only`.
-- Never prefix AWS credentials or table configuration with `NEXT_PUBLIC_`.
-- In AWS Amplify / Lambda, prefer IAM execution roles over static access keys.
+- All AWS configuration (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, DynamoDB table names, EventBridge bus name, and Amazon Cognito configuration `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_DOMAIN`, `COGNITO_REDIRECT_URI`, `COGNITO_LOGOUT_URI`) lives exclusively in server-only modules (`src/lib/aws/env.ts`, `src/lib/aws/config.ts`, `src/lib/aws/cognito.ts`) guarded with `server-only`.
+- Authentication uses Amazon Cognito Hosted UI (OAuth 2.0 Authorization Code + PKCE) with tokens stored strictly in `Secure; HttpOnly; SameSite=Lax` cookies, cryptographic JWT verification via `aws-jwt-verify`, and double-submit CSRF protection on state-changing requests.
+- Never prefix AWS credentials or Cognito configuration with `NEXT_PUBLIC_`.
+- In AWS Amplify / Lambda, prefer IAM execution roles over static access keys. See [infra/README.md](infra/README.md) for full Cognito and Amplify setup steps.

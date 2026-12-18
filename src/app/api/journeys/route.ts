@@ -5,6 +5,7 @@ import {
   requireVerifiedSession,
   type SessionVerifier,
 } from "@/lib/aws/auth";
+import { rejectClientSuppliedUserIdentity } from "@/lib/aws/cognito";
 import { getSafeAwsConfigStatus } from "@/lib/aws/config";
 import {
   listUserJourneys,
@@ -186,6 +187,7 @@ export function createJourneysGetHandler(deps: JourneysRouteDeps = {}) {
   return withApiErrorHandling(async (request: NextRequest) => {
     const env = (deps.getEnv ?? getServerEnv)();
     const awsStatus = getSafeAwsConfigStatus(env);
+    rejectClientSuppliedUserIdentity(request);
 
     const sp = request.nextUrl.searchParams;
     const parsedQuery = listJourneysQuerySchema.safeParse({
@@ -261,6 +263,7 @@ export function createJourneysPostHandler(deps: JourneysRouteDeps = {}) {
   return withApiErrorHandling(async (request: NextRequest) => {
     const env = (deps.getEnv ?? getServerEnv)();
     const awsStatus = getSafeAwsConfigStatus(env);
+    rejectClientSuppliedUserIdentity(request);
 
     let body: unknown;
     try {

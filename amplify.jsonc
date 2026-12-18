@@ -1,0 +1,11 @@
+// AWS Amplify Gen 3 hosting configuration (uses @aws-amplifygen3/adapter-nextjs).
+// Legacy traditional Amplify Hosting uses amplify.yml; Gen 3 uses this file.
+{
+  "$schema": "https://raw.githubusercontent.com/aws-amplify/amplify-cli/main/schemas/amplify.jsonc",
+  "name": "fogroute",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npx @aws-amplifygen3/adapter-nextjs build",
+    "output_directory": ".amplify"
+  }
+}

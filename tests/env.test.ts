@@ -71,4 +71,27 @@ describe("server environment validation", () => {
     expect(JSON.stringify(status)).not.toContain("super-secret-value");
     expect(JSON.stringify(status)).not.toContain("AKIAEXAMPLE123");
   });
+
+  it("rejects partial Cognito configuration and sets authConfigured accurately", () => {
+    expect(() =>
+      parseServerEnv({
+        FOGROUTE_DATA_MODE: "aws",
+        AWS_REGION: "eu-north-1",
+        COGNITO_USER_POOL_ID: "eu-north-1_TestPool",
+      }),
+    ).toThrow(ConfigurationError);
+
+    const withCognito = parseServerEnv({
+      FOGROUTE_DATA_MODE: "aws",
+      AWS_REGION: "eu-north-1",
+      COGNITO_USER_POOL_ID: "eu-north-1_TestPool",
+      COGNITO_CLIENT_ID: "client123",
+      COGNITO_DOMAIN: "https://fogroute-test.auth.eu-north-1.amazoncognito.com/",
+      COGNITO_REDIRECT_URI: "http://localhost:3000/api/auth/callback",
+    });
+    expect(withCognito.COGNITO_DOMAIN).toBe(
+      "https://fogroute-test.auth.eu-north-1.amazoncognito.com",
+    );
+    expect(getSafeAwsConfigStatus(withCognito).authConfigured).toBe(true);
+  });
 });

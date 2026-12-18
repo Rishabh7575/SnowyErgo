@@ -26,4 +26,13 @@ describe("SAM Template Regression Checks (infra/template.yaml)", () => {
     expect(template).toContain("MaximumRetryAttempts: 2");
     expect(template).toContain("sqs:SendMessage");
   });
+
+  it("defines public PKCE Amazon Cognito UserPool, App Client (no secret), and Domain", () => {
+    expect(template).toContain("FogRouteUserPool:");
+    expect(template).toContain("FogRouteUserPoolClient:");
+    expect(template).toContain("FogRouteUserPoolDomain:");
+    expect(template).toContain("GenerateSecret: false");
+    expect(template).toContain("CognitoCallbackUrls:");
+    expect(template).toContain("CognitoDomainPrefix:");
+  });
 });

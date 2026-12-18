@@ -8,6 +8,13 @@ const optionalNonEmpty = z
   .optional()
   .transform((val) => (val && val.length > 0 ? val : undefined));
 
+const optionalUrl = z
+  .string()
+  .trim()
+  .optional()
+  .transform((val) => (val && val.length > 0 ? val.replace(/\/+$/, "") : undefined))
+  .pipe(z.string().url().optional());
+
 const serverEnvSchema = z
   .object({
     NODE_ENV: z
@@ -33,12 +40,7 @@ const serverEnvSchema = z
       .trim()
       .min(1)
       .default("FogRouteNotifications"),
-    DYNAMODB_ENDPOINT: z
-      .string()
-      .trim()
-      .optional()
-      .transform((val) => (val && val.length > 0 ? val : undefined))
-      .pipe(z.string().url().optional()),
+    DYNAMODB_ENDPOINT: optionalUrl,
     EVENTBRIDGE_BUS_NAME: z
       .string()
       .trim()
@@ -49,6 +51,11 @@ const serverEnvSchema = z
       .trim()
       .min(1)
       .default("fogroute.platform"),
+    COGNITO_USER_POOL_ID: optionalNonEmpty,
+    COGNITO_CLIENT_ID: optionalNonEmpty,
+    COGNITO_DOMAIN: optionalUrl,
+    COGNITO_REDIRECT_URI: optionalUrl,
+    COGNITO_LOGOUT_URI: optionalUrl,
   })
   .superRefine((data, ctx) => {
     const hasKeyId = Boolean(data.AWS_ACCESS_KEY_ID);
@@ -71,9 +78,40 @@ const serverEnvSchema = z
           "AWS_REGION (or AWS_DEFAULT_REGION) must be configured when FOGROUTE_DATA_MODE=aws.",
       });
     }
+
+    const cognitoFields = [
+      "COGNITO_USER_POOL_ID",
+      "COGNITO_CLIENT_ID",
+      "COGNITO_DOMAIN",
+      "COGNITO_REDIRECT_URI",
+    ] as const;
+    const setCognitoFields = cognitoFields.filter((k) => Boolean(data[k]));
+    if (
+      setCognitoFields.length > 0 &&
+      setCognitoFields.length < cognitoFields.length
+    ) {
+      for (const field of cognitoFields) {
+        if (!data[field]) {
+          ctx.addIssue({
+            code: "custom",
+            path: [field],
+            message: `${field} is required when Amazon Cognito authentication is partially configured.`,
+          });
+        }
+      }
+    }
   });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
+
+export function isCognitoConfigured(env: ServerEnv): boolean {
+  return Boolean(
+    env.COGNITO_USER_POOL_ID &&
+      env.COGNITO_CLIENT_ID &&
+      env.COGNITO_DOMAIN &&
+      env.COGNITO_REDIRECT_URI,
+  );
+}
 
 export function parseServerEnv(
   rawEnv: Record<string, string | undefined>,
@@ -92,6 +130,11 @@ export function parseServerEnv(
     DYNAMODB_ENDPOINT: rawEnv.DYNAMODB_ENDPOINT,
     EVENTBRIDGE_BUS_NAME: rawEnv.EVENTBRIDGE_BUS_NAME || undefined,
     EVENTBRIDGE_SOURCE: rawEnv.EVENTBRIDGE_SOURCE || undefined,
+    COGNITO_USER_POOL_ID: rawEnv.COGNITO_USER_POOL_ID,
+    COGNITO_CLIENT_ID: rawEnv.COGNITO_CLIENT_ID,
+    COGNITO_DOMAIN: rawEnv.COGNITO_DOMAIN,
+    COGNITO_REDIRECT_URI: rawEnv.COGNITO_REDIRECT_URI,
+    COGNITO_LOGOUT_URI: rawEnv.COGNITO_LOGOUT_URI,
   });
 
   if (!result.success) {

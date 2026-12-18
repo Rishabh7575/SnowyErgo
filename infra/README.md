@@ -46,6 +46,7 @@ EventBridge Schedule (rate(15 minutes))
 | **Lambda** | `ConnectionRiskEvaluator` | Node.js 22 (`esbuild`), 256 MB, 30s timeout |
 | **SNS** | `FogRouteAlertsTopic` | Optional email subscription via `NotificationEmail` parameter |
 | **CloudWatch** | 3 Log Groups | 7-day retention (`/aws/lambda/<stack>-*`) |
+| **Cognito** | `FogRouteUserPool`, `FogRouteUserPoolClient`, `FogRouteUserPoolDomain` | Email login & verification, public OAuth 2.0 Code + PKCE client (`GenerateSecret: false`), Hosted UI domain |
 | **IAM** | 3 Lambda Roles + `AmplifySSRComputeRole` | Least-privilege policies scoped to exact table, bus, topic, and log group ARNs |
 
 ---
@@ -85,19 +86,51 @@ sam deploy --guided --template-file infra/template.yaml --profile fogroute
 
 ---
 
-## 6. AWS Amplify Hosting Setup & Compatibility Notes
+## 6. Amazon Cognito Authentication & Callback Configuration
 
-- **Node.js Runtime:** `amplify.yml` pins **Node.js 22** (`nvm install 22 && nvm use 22`) before `npm ci` and `npm run build`.
-- **Next.js 16.5.3 SSR Preflight Status:** The repository runs `next@16.5.3` with `cacheComponents: true` and `partialPrefetching: true` (`next.config.ts`). AWS Amplify Hosting (`WEB_COMPUTE`) officially documents Next.js 12–15 SSR adapters; **Next.js 16.5.3 SSR runtime compatibility in Amplify has not yet been verified against a live Amplify deployment**.
-- **Safest Verification Path:**
-  1. Deploy `infra/template.yaml` first and note Outputs (`AmplifySSRComputeRoleArn`, `EventBusName`, table names, `DeployedRegion`).
-  2. Connect repository `SnowyErgo` (`main`) in **AWS Amplify Console** (same region as the SAM stack) using GitHub OAuth (never store tokens in the repo).
-  3. Attach `AmplifySSRComputeRoleArn` as the **SSR Compute Role** and configure `FOGROUTE_DATA_MODE=aws` + table/bus env vars.
-  4. Verify SSR routes (`/`, `/dashboard`, `/trains`, `/planner`, `/api/journeys`) in the live Amplify preview. If Amplify's SSR packager rejects Next 16 experimental flags, test removing `cacheComponents`/`partialPrefetching` in a feature branch or deploying via OpenNext / containerized SSR.
+FogRoute uses **Amazon Cognito Hosted UI** with **OAuth 2.0 Authorization Code Grant + PKCE** (`GenerateSecret: false`) and verifies access tokens server-side with `aws-jwt-verify`.
+
+### Required Server-Only Environment Variables
+After `sam deploy`, copy these outputs into `.env.local` (or AWS Amplify SSR Environment Variables — **never prefix with `NEXT_PUBLIC_`**):
+
+```text
+COGNITO_USER_POOL_ID=<CognitoUserPoolId>
+COGNITO_CLIENT_ID=<CognitoUserPoolClientId>
+COGNITO_DOMAIN=<CognitoHostedUiDomain>
+COGNITO_REDIRECT_URI=http://localhost:3000/api/auth/callback
+COGNITO_LOGOUT_URI=http://localhost:3000/
+```
+
+### Local Sign-In Workflow
+1. Ensure `COGNITO_REDIRECT_URI=http://localhost:3000/api/auth/callback` and `COGNITO_LOGOUT_URI=http://localhost:3000/` match your deployed SAM parameters (these are the template defaults).
+2. Note on cookie security: Auth routes issue tokens exclusively inside `HttpOnly; Secure; SameSite=Lax` cookies (`fogroute_access_token` on `Path=/`, `fogroute_refresh_token` strictly on `Path=/api/auth`). Modern browsers (Chrome/Edge/Firefox) treat `http://localhost` as a trustworthy secure context for `Secure` cookies; use `http://localhost:3000` (not `127.0.0.1`).
+3. Visit `http://localhost:3000/settings` (or click **Sign In** in the top navigation bar) to trigger `GET /api/auth/login`, sign in/register on Cognito Hosted UI, verify email, and return via `GET /api/auth/callback`.
+
+### Adding the Production AWS Amplify Callback URL
+Once AWS Amplify creates your app URL (for example `https://main.<appId>.amplifyapp.com`):
+1. Update the SAM stack with both local and Amplify URLs passed in `CognitoCallbackUrls` and `CognitoLogoutUrls`:
+   ```powershell
+   sam deploy --template-file infra/template.yaml --parameter-overrides `
+     CognitoCallbackUrls="http://localhost:3000/api/auth/callback,https://main.<appId>.amplifyapp.com/api/auth/callback" `
+     CognitoLogoutUrls="http://localhost:3000/,https://main.<appId>.amplifyapp.com/"
+   ```
+2. In **AWS Amplify Console -> Environment variables**, set the Amplify production URL values:
+   - `COGNITO_REDIRECT_URI=https://main.<appId>.amplifyapp.com/api/auth/callback`
+   - `COGNITO_LOGOUT_URI=https://main.<appId>.amplifyapp.com/`
+   alongside `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_DOMAIN`, `FOGROUTE_DATA_MODE=aws`, `AWS_REGION`, table names, and `EVENTBRIDGE_BUS_NAME`.
 
 ---
 
-## 7. Expected Costs & Cost-Control Measures
+## 7. AWS Amplify Gen 3 Hosting Setup & Compatibility Notes
+
+- **Gen 3 Configuration (`amplify.jsonc`):** FogRoute uses `amplify.jsonc` with pinned `@aws-amplifygen3/adapter-nextjs@1.1.0` (`npx @aws-amplifygen3/adapter-nextjs build`), outputting `.amplify/` (`deployment-manifest.json`, `static/`, `compute/default/`) targeting the **`NodeJs-24.x`** runtime.
+- **Legacy Config (`amplify.yml`):** `amplify.yml` (Node 22, `.next` artifact) is retained solely for legacy traditional Amplify Hosting compatibility and is superseded by `amplify.jsonc` on Amplify Gen 3.
+- **Next.js 16.5.3 Native Adapter:** `@aws-amplifygen3/adapter-nextjs@1.1.0` natively hooks Next.js 16.2+ via `NEXT_ADAPTER_PATH` (`cacheComponents: true` and `partialPrefetching: true` compiled cleanly with zero Edge runtime routes).
+- **Gen 3 IAM Access & Blocker Note:** Do not assume traditional `AmplifySSRComputeRole` automatically applies. In Gen 3, explicitly attach an IAM execution role per environment (`aws amplifygen3 env edit --env production --role-arn <AmplifySSRComputeRoleArn>`) and verify whether the environment's service principal requires `amplify.amazonaws.com` or `amplifygen3.amazonaws.com`. If custom IAM role attachment for DynamoDB/EventBridge is blocked in a Gen 3 account/region, place an Amazon API Gateway HTTP API + Cognito JWT authorizer in front of Lambda functions so SSR routes forward verified user tokens over HTTPS without direct AWS SDK IAM credentials in the SSR compute container.
+
+---
+
+## 8. Expected Costs & Cost-Control Measures
 
 - **DynamoDB:** `PAY_PER_REQUEST` (on-demand) — \$0 when idle; covered well within AWS Free Tier (25 GB storage + 25 WCU/RCU equivalent).
 - **Lambda & EventBridge:** 256 MB memory, 30s timeout, `rate(15 minutes)` schedule (~2,880 invocations/month) — well inside AWS Lambda Free Tier (1M requests/month).
@@ -106,7 +139,7 @@ sam deploy --guided --template-file infra/template.yaml --profile fogroute
 
 ---
 
-## 8. Verification & Cleanup
+## 9. Verification & Cleanup
 
 **Verify provisioning:**
 ```powershell

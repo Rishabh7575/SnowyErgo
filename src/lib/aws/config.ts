@@ -1,5 +1,9 @@
 import "server-only";
-import { getServerEnv, type ServerEnv } from "@/lib/aws/env";
+import {
+  getServerEnv,
+  isCognitoConfigured,
+  type ServerEnv,
+} from "@/lib/aws/env";
 import { ConfigurationError } from "@/lib/utils/errors";
 
 export interface AwsSdkClientConfig {
@@ -28,6 +32,7 @@ export interface SafeAwsConfigStatus {
   region: string | null;
   hasExplicitCredentials: boolean;
   hasCustomDynamoEndpoint: boolean;
+  authConfigured: boolean;
   tables: DynamoTableNames;
   eventBridge: EventBridgeConfig;
 }
@@ -96,6 +101,7 @@ export function getSafeAwsConfigStatus(
       env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY,
     ),
     hasCustomDynamoEndpoint: Boolean(env.DYNAMODB_ENDPOINT),
+    authConfigured: isCognitoConfigured(env),
     tables: getDynamoTableNames(env),
     eventBridge: getEventBridgeConfig(env),
   };

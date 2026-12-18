@@ -18,9 +18,27 @@ Parameters:
     Default: "rate(15 minutes)"
     Description: >
       EventBridge schedule expression for periodic corridor monitoring.
+  CognitoCallbackUrls:
+    Type: CommaDelimitedList
+    Default: "http://localhost:3000/api/auth/callback"
+    Description: >
+      Comma-separated OAuth 2.0 callback URLs allowed for Amazon Cognito Hosted UI
+      (add your Amplify SSR URL such as https://main.<appId>.amplifyapp.com/api/auth/callback).
+  CognitoLogoutUrls:
+    Type: CommaDelimitedList
+    Default: "http://localhost:3000/"
+    Description: >
+      Comma-separated sign-out redirect URLs allowed for Amazon Cognito Hosted UI.
+  CognitoDomainPrefix:
+    Type: String
+    Default: ""
+    Description: >
+      Optional globally unique lowercase prefix for the Cognito Hosted UI domain.
+      Defaults to fogroute-<accountId> when left empty.
 
 Conditions:
   HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, ""]]
+  HasCognitoDomainPrefix: !Not [!Equals [!Ref CognitoDomainPrefix, ""]]
 
 Globals:
   Function:
@@ -575,6 +593,78 @@ Resources:
       Principal: events.amazonaws.com
       SourceArn: !GetAtt ConnectionRiskUpdatedRule.Arn
 
+  # ============================================================================
+  # 6. Amazon Cognito Authentication (OAuth 2.0 Authorization Code + PKCE)
+  # ============================================================================
+  FogRouteUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${AWS::StackName}-users"
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate:
+          - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 7
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+
+  FogRouteUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub "${AWS::StackName}-web-client"
+      UserPoolId: !Ref FogRouteUserPool
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+      CallbackURLs: !Ref CognitoCallbackUrls
+      LogoutURLs: !Ref CognitoLogoutUrls
+      SupportedIdentityProviders:
+        - COGNITO
+      ExplicitAuthFlows:
+        - ALLOW_REFRESH_TOKEN_AUTH
+      EnableTokenRevocation: true
+      PreventUserExistenceErrors: ENABLED
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+
+  FogRouteUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref FogRouteUserPool
+      Domain: !If
+        - HasCognitoDomainPrefix
+        - !Ref CognitoDomainPrefix
+        - !Sub "fogroute-${AWS::AccountId}"
+
 Outputs:
   DeployedRegion:
     Description: AWS region where this stack is deployed
@@ -598,3 +688,12 @@ Outputs:
     Value: !Ref EventBridgeDeliveryDLQ
   LambdaAsyncFailureDLQUrl:
     Value: !Ref LambdaAsyncFailureDLQ
+  CognitoUserPoolId:
+    Description: Server-only COGNITO_USER_POOL_ID value
+    Value: !Ref FogRouteUserPool
+  CognitoUserPoolClientId:
+    Description: Server-only COGNITO_CLIENT_ID value (public PKCE client, no secret)
+    Value: !Ref FogRouteUserPoolClient
+  CognitoHostedUiDomain:
+    Description: Server-only COGNITO_DOMAIN base URL
+    Value: !Sub "https://${FogRouteUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com"

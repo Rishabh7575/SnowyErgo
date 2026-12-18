@@ -17,6 +17,9 @@
 /.next/
 /out/
 
+# aws amplify gen 3 adapter output
+/.amplify/
+
 # production
 /build
 

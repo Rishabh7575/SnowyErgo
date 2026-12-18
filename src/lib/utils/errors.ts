@@ -3,6 +3,8 @@ import { ZodError } from "zod";
 export type ErrorCode =
   | "VALIDATION_ERROR"
   | "UNAUTHORIZED"
+  | "SESSION_EXPIRED"
+  | "FORBIDDEN"
   | "AUTH_NOT_CONFIGURED"
   | "NOT_FOUND"
   | "CONFLICT"
@@ -79,12 +81,25 @@ export class ExternalServiceError extends AppError {
 export class UnauthorizedError extends AppError {
   constructor(
     message = "Authentication required",
-    code: "UNAUTHORIZED" | "AUTH_NOT_CONFIGURED" = "UNAUTHORIZED",
+    code:
+      | "UNAUTHORIZED"
+      | "SESSION_EXPIRED"
+      | "AUTH_NOT_CONFIGURED" = "UNAUTHORIZED",
     details?: unknown,
   ) {
     super(message, {
       code,
       statusCode: 401,
+      details,
+    });
+  }
+}
+
+export class ForbiddenError extends AppError {
+  constructor(message = "Request forbidden", details?: unknown) {
+    super(message, {
+      code: "FORBIDDEN",
+      statusCode: 403,
       details,
     });
   }
