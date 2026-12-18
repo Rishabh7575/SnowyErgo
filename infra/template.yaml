@@ -1,0 +1,498 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  FogRoute - Intelligent Winter Journey Recovery System.
+  Serverless event-driven backend using Amazon DynamoDB, Amazon EventBridge,
+  AWS Lambda, Amazon SNS, CloudWatch Logs, and an Amplify SSR Compute IAM role.
+
+Parameters:
+  NotificationEmail:
+    Type: String
+    Default: ""
+    Description: >
+      Optional email address for FogRoute SNS critical connection alerts.
+      Leave empty to skip creating an email subscription. If provided, the
+      recipient must confirm the subscription email from AWS SNS.
+  MonitoringScheduleExpression:
+    Type: String
+    Default: "rate(15 minutes)"
+    Description: >
+      EventBridge schedule expression for periodic corridor monitoring.
+
+Conditions:
+  HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures:
+      - x86_64
+    MemorySize: 256
+    Timeout: 30
+    Environment:
+      Variables:
+        NODE_OPTIONS: "--enable-source-maps"
+
+Resources:
+  # ============================================================================
+  # 1. Amazon DynamoDB Tables (On-Demand, Encrypted at Rest)
+  # ============================================================================
+  FogRouteJourneysTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FogRouteJourneys
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: journeyId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: updatedAtIso
+          AttributeType: S
+        - AttributeName: corridorId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: journeyId
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: ByStatus
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: updatedAtIso
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: ByCorridorStatus
+          KeySchema:
+            - AttributeName: corridorId
+              KeyType: HASH
+            - AttributeName: status
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  FogRouteTelemetryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FogRouteTelemetry
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAtEpoch
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: trainId
+          AttributeType: S
+        - AttributeName: observedAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: trainId
+          KeyType: HASH
+        - AttributeName: observedAt
+          KeyType: RANGE
+
+  FogRouteNotificationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FogRouteNotifications
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAtEpoch
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: notificationId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: notificationId
+          KeyType: RANGE
+
+  # ============================================================================
+  # 2. Amazon SNS Topic & Optional Conditional Email Subscription
+  # ============================================================================
+  FogRouteAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: FogRouteAlertsTopic
+      DisplayName: FogRoute Connection Alerts
+
+  FogRouteAlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasNotificationEmail
+    Properties:
+      TopicArn: !Ref FogRouteAlertsTopic
+      Protocol: email
+      Endpoint: !Ref NotificationEmail
+
+  # ============================================================================
+  # 3. Amazon EventBridge Custom Event Bus
+  # ============================================================================
+  FogRouteEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: FogRouteEventBus
+
+  # ============================================================================
+  # 4. CloudWatch Log Groups (7-day retention for cost control)
+  # ============================================================================
+  ScheduledJourneyMonitorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-ScheduledJourneyMonitor"
+      RetentionInDays: 7
+
+  DisruptionProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-DisruptionProcessor"
+      RetentionInDays: 7
+
+  ConnectionRiskEvaluatorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-ConnectionRiskEvaluator"
+      RetentionInDays: 7
+
+  # ============================================================================
+  # 5. Least-Privilege IAM Roles for Lambda & Amplify SSR Compute
+  # ============================================================================
+  ScheduledJourneyMonitorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ScheduledJourneyMonitorLeastPrivilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${ScheduledJourneyMonitorLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt FogRouteJourneysTable.Arn
+                  - !Sub "${FogRouteJourneysTable.Arn}/index/ByStatus"
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource: !GetAtt FogRouteTelemetryTable.Arn
+              - Effect: Allow
+                Action:
+                  - events:PutEvents
+                Resource: !GetAtt FogRouteEventBus.Arn
+
+  DisruptionProcessorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DisruptionProcessorLeastPrivilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${DisruptionProcessorLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource: !GetAtt FogRouteTelemetryTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
+                  - dynamodb:UpdateItem
+                Resource:
+                  - !GetAtt FogRouteJourneysTable.Arn
+                  - !Sub "${FogRouteJourneysTable.Arn}/index/ByCorridorStatus"
+              - Effect: Allow
+                Action:
+                  - events:PutEvents
+                Resource: !GetAtt FogRouteEventBus.Arn
+
+  ConnectionRiskEvaluatorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ConnectionRiskEvaluatorLeastPrivilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${ConnectionRiskEvaluatorLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt FogRouteJourneysTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource: !GetAtt FogRouteNotificationsTable.Arn
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref FogRouteAlertsTopic
+
+  AmplifySSRComputeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-AmplifySSRComputeRole"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: amplify.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: FogRouteAmplifySSRLeastPrivilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt FogRouteJourneysTable.Arn
+                  - !Sub "${FogRouteJourneysTable.Arn}/index/*"
+                  - !GetAtt FogRouteTelemetryTable.Arn
+                  - !GetAtt FogRouteNotificationsTable.Arn
+              - Effect: Allow
+                Action:
+                  - events:PutEvents
+                Resource: !GetAtt FogRouteEventBus.Arn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplify/*"
+
+  # ============================================================================
+  # 6. AWS Lambda Functions (TypeScript compiled via SAM esbuild)
+  # ============================================================================
+  ScheduledJourneyMonitorFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ScheduledJourneyMonitorLogGroup
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - aws/lambdas/scheduled-journey-monitor.ts
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-ScheduledJourneyMonitor"
+      CodeUri: ../
+      Handler: scheduled-journey-monitor.handler
+      Role: !GetAtt ScheduledJourneyMonitorRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref ScheduledJourneyMonitorLogGroup
+      Environment:
+        Variables:
+          JOURNEYS_TABLE: !Ref FogRouteJourneysTable
+          TELEMETRY_TABLE: !Ref FogRouteTelemetryTable
+          EVENT_BUS_NAME: !Ref FogRouteEventBus
+
+  DisruptionProcessorFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: DisruptionProcessorLogGroup
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - aws/lambdas/disruption-processor.ts
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-DisruptionProcessor"
+      CodeUri: ../
+      Handler: disruption-processor.handler
+      Role: !GetAtt DisruptionProcessorRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref DisruptionProcessorLogGroup
+      Environment:
+        Variables:
+          JOURNEYS_TABLE: !Ref FogRouteJourneysTable
+          TELEMETRY_TABLE: !Ref FogRouteTelemetryTable
+          EVENT_BUS_NAME: !Ref FogRouteEventBus
+
+  ConnectionRiskEvaluatorFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ConnectionRiskEvaluatorLogGroup
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - aws/lambdas/connection-risk-evaluator.ts
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-ConnectionRiskEvaluator"
+      CodeUri: ../
+      Handler: connection-risk-evaluator.handler
+      Role: !GetAtt ConnectionRiskEvaluatorRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref ConnectionRiskEvaluatorLogGroup
+      Environment:
+        Variables:
+          JOURNEYS_TABLE: !Ref FogRouteJourneysTable
+          NOTIFICATIONS_TABLE: !Ref FogRouteNotificationsTable
+          ALERTS_TOPIC_ARN: !Ref FogRouteAlertsTopic
+
+  # ============================================================================
+  # 7. EventBridge Rules & Lambda Invoke Permissions
+  # ============================================================================
+  ScheduledMonitoringRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-ScheduledMonitoring"
+      ScheduleExpression: !Ref MonitoringScheduleExpression
+      State: ENABLED
+      Targets:
+        - Id: ScheduledJourneyMonitorTarget
+          Arn: !GetAtt ScheduledJourneyMonitorFunction.Arn
+
+  ScheduledMonitoringPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ScheduledJourneyMonitorFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ScheduledMonitoringRule.Arn
+
+  TrainDisruptionDetectedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-TrainDisruptionDetected"
+      EventBusName: !Ref FogRouteEventBus
+      State: ENABLED
+      EventPattern:
+        source:
+          - fogroute.platform
+        detail-type:
+          - TrainDisruptionDetected
+      Targets:
+        - Id: DisruptionProcessorTarget
+          Arn: !GetAtt DisruptionProcessorFunction.Arn
+
+  TrainDisruptionDetectedPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DisruptionProcessorFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt TrainDisruptionDetectedRule.Arn
+
+  JourneyTrackedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-JourneyTracked"
+      EventBusName: !Ref FogRouteEventBus
+      State: ENABLED
+      EventPattern:
+        source:
+          - fogroute.platform
+        detail-type:
+          - JourneyTracked
+      Targets:
+        - Id: JourneyTrackedEvaluatorTarget
+          Arn: !GetAtt ConnectionRiskEvaluatorFunction.Arn
+
+  JourneyTrackedPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ConnectionRiskEvaluatorFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt JourneyTrackedRule.Arn
+
+  ConnectionRiskUpdatedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-ConnectionRiskUpdated"
+      EventBusName: !Ref FogRouteEventBus
+      State: ENABLED
+      EventPattern:
+        source:
+          - fogroute.platform
+        detail-type:
+          - ConnectionRiskUpdated
+      Targets:
+        - Id: ConnectionRiskEvaluatorTarget
+          Arn: !GetAtt ConnectionRiskEvaluatorFunction.Arn
+
+  ConnectionRiskUpdatedPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ConnectionRiskEvaluatorFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ConnectionRiskUpdatedRule.Arn
+
+Outputs:
+  DeployedRegion:
+    Description: AWS region where this stack is deployed
+    Value: !Ref AWS::Region
+  JourneysTableName:
+    Value: !Ref FogRouteJourneysTable
+  TelemetryTableName:
+    Value: !Ref FogRouteTelemetryTable
+  NotificationsTableName:
+    Value: !Ref FogRouteNotificationsTable
+  EventBusName:
+    Value: !Ref FogRouteEventBus
+  EventBusArn:
+    Value: !GetAtt FogRouteEventBus.Arn
+  AlertsTopicArn:
+    Value: !Ref FogRouteAlertsTopic
+  AmplifySSRComputeRoleArn:
+    Description: Attach this IAM role ARN to AWS Amplify Hosting SSR Compute settings
+    Value: !GetAtt AmplifySSRComputeRole.Arn
