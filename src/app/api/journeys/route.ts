@@ -342,6 +342,7 @@ export function createJourneysPostHandler(deps: JourneysRouteDeps = {}) {
         docClient: deps.dynamo?.docClient,
         journeysTable:
           deps.dynamo?.journeysTable ?? env.DYNAMODB_TABLE_JOURNEYS,
+        outboxTable: deps.dynamo?.outboxTable ?? env.DYNAMODB_TABLE_OUTBOX,
         eventBridge: {
           client: deps.eventBridge?.client,
           busName:

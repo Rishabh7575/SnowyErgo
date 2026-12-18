@@ -40,6 +40,11 @@ const serverEnvSchema = z
       .trim()
       .min(1)
       .default("FogRouteNotifications"),
+    DYNAMODB_TABLE_OUTBOX: z
+      .string()
+      .trim()
+      .min(1)
+      .default("FogRouteOutbox"),
     DYNAMODB_ENDPOINT: optionalUrl,
     EVENTBRIDGE_BUS_NAME: z
       .string()
@@ -127,6 +132,7 @@ export function parseServerEnv(
     DYNAMODB_TABLE_TELEMETRY: rawEnv.DYNAMODB_TABLE_TELEMETRY || undefined,
     DYNAMODB_TABLE_NOTIFICATIONS:
       rawEnv.DYNAMODB_TABLE_NOTIFICATIONS || undefined,
+    DYNAMODB_TABLE_OUTBOX: rawEnv.DYNAMODB_TABLE_OUTBOX || undefined,
     DYNAMODB_ENDPOINT: rawEnv.DYNAMODB_ENDPOINT,
     EVENTBRIDGE_BUS_NAME: rawEnv.EVENTBRIDGE_BUS_NAME || undefined,
     EVENTBRIDGE_SOURCE: rawEnv.EVENTBRIDGE_SOURCE || undefined,

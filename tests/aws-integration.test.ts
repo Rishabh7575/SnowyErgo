@@ -10,6 +10,7 @@ import {
   listUserJourneys,
   listUserNotifications,
   type PersistedJourneyRecord,
+  type PersistedOutboxRecord,
 } from "@/lib/aws/dynamodb";
 import { parseServerEnv } from "@/lib/aws/env";
 import { publishJourneyTrackedEvent } from "@/lib/aws/eventbridge";
@@ -22,17 +23,18 @@ import {
   ValidationError,
 } from "@/lib/utils/errors";
 
-describe("AWS DynamoDB, EventBridge, Auth & API Integration", () => {
+describe("AWS DynamoDB, Transactional Outbox, Auth & API Integration", () => {
   const awsEnv = parseServerEnv({
     FOGROUTE_DATA_MODE: "aws",
     AWS_REGION: "eu-north-1",
     DYNAMODB_TABLE_JOURNEYS: "FogRouteJourneys",
     DYNAMODB_TABLE_TELEMETRY: "FogRouteTelemetry",
     DYNAMODB_TABLE_NOTIFICATIONS: "FogRouteNotifications",
+    DYNAMODB_TABLE_OUTBOX: "FogRouteOutbox",
     EVENTBRIDGE_BUS_NAME: "FogRouteEventBus",
   });
 
-  it("publishes JourneyTracked to EventBridge and throws on FailedEntryCount > 0", async () => {
+  it("publishes JourneyTracked directly and throws sanitized ExternalServiceError without AWS internal causes on FailedEntryCount > 0", async () => {
     const okEb = {
       send: vi.fn().mockResolvedValue({
         FailedEntryCount: 0,
@@ -59,7 +61,10 @@ describe("AWS DynamoDB, EventBridge, Auth & API Integration", () => {
       send: vi.fn().mockResolvedValue({
         FailedEntryCount: 1,
         Entries: [
-          { ErrorCode: "InternalFailure", ErrorMessage: "Bus throttled" },
+          {
+            ErrorCode: "InternalFailure",
+            ErrorMessage: "Internal bus arn:aws:events:eu-north-1:123456:bus throttled",
+          },
         ],
       }),
     };
@@ -81,94 +86,57 @@ describe("AWS DynamoDB, EventBridge, Auth & API Integration", () => {
     ).rejects.toThrow(ExternalServiceError);
   });
 
-  it("supports idempotent journey creation and resumes unpublished EventBridge retries", async () => {
-    const store = new Map<string, PersistedJourneyRecord>();
+  it("persists journey and outbox event atomically via TransactWriteCommand and handles idempotent retries", async () => {
+    const journeyStore = new Map<string, PersistedJourneyRecord>();
+    const outboxStore = new Map<string, PersistedOutboxRecord>();
 
     const mockDdb = {
       send: vi.fn().mockImplementation(async (cmd) => {
         const name = cmd.constructor.name;
-        if (name === "PutCommand") {
-          const item = cmd.input.Item as PersistedJourneyRecord;
-          const key = `${item.userId}#${item.journeyId}`;
-          if (store.has(key)) {
-            const err = new Error("ConditionalCheckFailedException");
-            err.name = "ConditionalCheckFailedException";
+        if (name === "TransactWriteCommand") {
+          const items = cmd.input.TransactItems as Array<{
+            Put?: { TableName: string; Item: Record<string, unknown> };
+          }>;
+          const jrn = items[0]!.Put!.Item as unknown as PersistedJourneyRecord;
+          const obx = items[1]!.Put!.Item as unknown as PersistedOutboxRecord;
+          const key = `${jrn.userId}#${jrn.journeyId}`;
+          if (journeyStore.has(key) || outboxStore.has(obx.outboxId)) {
+            const err = new Error("Transaction cancelled") as Error & {
+              CancellationReasons?: Array<{ Code: string }>;
+            };
+            err.name = "TransactionCanceledException";
+            err.CancellationReasons = [{ Code: "ConditionalCheckFailed" }, { Code: "None" }];
             throw err;
           }
-          store.set(key, structuredClone(item));
+          journeyStore.set(key, structuredClone(jrn));
+          outboxStore.set(obx.outboxId, structuredClone(obx));
           return {};
         }
         if (name === "GetCommand") {
+          if (cmd.input.TableName === "FogRouteOutbox") {
+            return {
+              Item: structuredClone(outboxStore.get(cmd.input.Key.outboxId)),
+            };
+          }
           const { userId, journeyId } = cmd.input.Key as {
             userId: string;
             journeyId: string;
           };
-          return { Item: structuredClone(store.get(`${userId}#${journeyId}`)) };
-        }
-        if (name === "UpdateCommand") {
-          const { userId, journeyId } = cmd.input.Key as {
-            userId: string;
-            journeyId: string;
+          return {
+            Item: structuredClone(journeyStore.get(`${userId}#${journeyId}`)),
           };
-          const existing = store.get(`${userId}#${journeyId}`)!;
-          existing.eventDispatchStatus = "PUBLISHED";
-          existing.trackingPublished = true;
-          existing.trackingEventId = cmd.input.ExpressionAttributeValues[":eid"];
-          store.set(`${userId}#${journeyId}`, existing);
-          return { Attributes: structuredClone(existing) };
         }
         return {};
-      }),
-    };
-
-    const failingEb = {
-      send: vi.fn().mockResolvedValue({
-        FailedEntryCount: 1,
-        Entries: [{ ErrorCode: "ThrottlingException", ErrorMessage: "Retry" }],
       }),
     };
 
     const provider = new SeededWinterRailProvider();
     const sample = (await provider.listSampleJourneys())[0]!;
 
-    // Attempt 1: EventBridge fails -> throws, leaves PENDING in DynamoDB
-    await expect(
-      trackJourneyInAws(
-        {
-          userId: "usr-alice",
-          idempotencyKey: "req-abc",
-          label: sample.label,
-          originCode: sample.originCode,
-          destinationCode: sample.destinationCode,
-          corridorId: "cor-gangetic-trunk",
-          travelDateIst: sample.travelDateIst,
-          legs: sample.legs,
-          connections: sample.connections,
-        },
-        {
-          docClient: mockDdb,
-          journeysTable: "FogRouteJourneys",
-          eventBridge: { client: failingEb, busName: "FogRouteEventBus" },
-        },
-      ),
-    ).rejects.toThrow(ExternalServiceError);
-
-    const savedAfterFailure = Array.from(store.values())[0]!;
-    expect(savedAfterFailure.eventDispatchStatus).toBe("PENDING");
-    expect(savedAfterFailure.trackingPublished).toBe(false);
-
-    // Attempt 2: Retry with same idempotencyKey recovers PENDING -> publishes -> PUBLISHED
-    const healthyEb = {
-      send: vi.fn().mockResolvedValue({
-        FailedEntryCount: 0,
-        Entries: [{ EventId: "eb-recovered-99" }],
-      }),
-    };
-
-    const retryRes = await trackJourneyInAws(
+    const first = await trackJourneyInAws(
       {
         userId: "usr-alice",
-        idempotencyKey: "req-abc",
+        idempotencyKey: "req-atomic-1",
         label: sample.label,
         originCode: sample.originCode,
         destinationCode: sample.destinationCode,
@@ -180,20 +148,22 @@ describe("AWS DynamoDB, EventBridge, Auth & API Integration", () => {
       {
         docClient: mockDdb,
         journeysTable: "FogRouteJourneys",
-        eventBridge: { client: healthyEb, busName: "FogRouteEventBus" },
+        outboxTable: "FogRouteOutbox",
       },
     );
 
-    expect(retryRes.created).toBe(false);
-    expect(retryRes.eventId).toBe("eb-recovered-99");
-    expect(retryRes.journey.trackingPublished).toBe(true);
-    expect(healthyEb.send).toHaveBeenCalledTimes(1);
+    expect(first.created).toBe(true);
+    expect(journeyStore.size).toBe(1);
+    expect(outboxStore.size).toBe(1);
+    expect(first.journey.eventDispatchStatus).toBe("PENDING");
+    expect(first.outbox.status).toBe("PENDING");
+    expect(first.outbox.eventId).toBe(`evt-${first.journey.journeyId}`);
 
-    // Attempt 3: Replay after PUBLISHED does NOT re-emit EventBridge event
-    const replayRes = await trackJourneyInAws(
+    // Idempotent retry creates no duplicates and returns stable outbox eventId
+    const retry = await trackJourneyInAws(
       {
         userId: "usr-alice",
-        idempotencyKey: "req-abc",
+        idempotencyKey: "req-atomic-1",
         label: sample.label,
         originCode: sample.originCode,
         destinationCode: sample.destinationCode,
@@ -205,31 +175,44 @@ describe("AWS DynamoDB, EventBridge, Auth & API Integration", () => {
       {
         docClient: mockDdb,
         journeysTable: "FogRouteJourneys",
-        eventBridge: { client: healthyEb, busName: "FogRouteEventBus" },
+        outboxTable: "FogRouteOutbox",
       },
     );
-    expect(replayRes.created).toBe(false);
-    expect(healthyEb.send).toHaveBeenCalledTimes(1);
+
+    expect(retry.created).toBe(false);
+    expect(retry.eventId).toBe(first.eventId);
+    expect(journeyStore.size).toBe(1);
+    expect(outboxStore.size).toBe(1);
   });
 
-  it("paginates journeys and enforces user-scoped cursor validation", async () => {
+  it("continues querying across empty FilterExpression pages, slices excess items with accurate cursors, and computes true totalCount", async () => {
     const mockDdb = {
       send: vi
         .fn()
+        // Call 1: page returns 0 matching items after FilterExpression, but LastEvaluatedKey exists
         .mockResolvedValueOnce({
-          Items: [{ userId: "usr-alice", journeyId: "jrn-1" }],
-          LastEvaluatedKey: { userId: "usr-alice", journeyId: "jrn-1" },
+          Items: [],
+          LastEvaluatedKey: { userId: "usr-alice", journeyId: "jrn-0" },
         })
+        // Call 2: page returns 2 matching items when limit=1 -> slices to 1 with synthesized cursor!
+        .mockResolvedValueOnce({
+          Items: [
+            { userId: "usr-alice", journeyId: "jrn-1" },
+            { userId: "usr-alice", journeyId: "jrn-2" },
+          ],
+          LastEvaluatedKey: { userId: "usr-alice", journeyId: "jrn-2" },
+        })
+        // Call 3: page2 resumes strictly at jrn-1
         .mockResolvedValueOnce({
           Items: [{ userId: "usr-alice", journeyId: "jrn-2" }],
         }),
     };
 
     const page1 = await listUserJourneys(
-      { userId: "usr-alice", limit: 1 },
+      { userId: "usr-alice", status: "ACTIVE", limit: 1 },
       { docClient: mockDdb, journeysTable: "FogRouteJourneys" },
     );
-    expect(page1.items).toHaveLength(1);
+    expect(page1.items.map((j) => j.journeyId)).toEqual(["jrn-1"]);
     expect(page1.hasMore).toBe(true);
     expect(page1.nextCursor).toBeTruthy();
 
@@ -242,14 +225,14 @@ describe("AWS DynamoDB, EventBridge, Auth & API Integration", () => {
     ).rejects.toThrow(ValidationError);
 
     const page2 = await listUserJourneys(
-      { userId: "usr-alice", limit: 1, cursor: page1.nextCursor! },
+      { userId: "usr-alice", status: "ACTIVE", limit: 1, cursor: page1.nextCursor! },
       { docClient: mockDdb, journeysTable: "FogRouteJourneys" },
     );
-    expect(page2.items[0]?.journeyId).toBe("jrn-2");
+    expect(page2.items.map((j) => j.journeyId)).toEqual(["jrn-2"]);
     expect(page2.hasMore).toBe(false);
   });
 
-  it("orders user notifications newest-first via ByCreatedAt LSI and paginates deterministically", async () => {
+  it("orders notifications newest-first via ByCreatedAt, traverses sparse unreadOnly FilterExpression pages, and returns accurate totalCount/unreadCount", async () => {
     const newestNotif: AlertNotification = {
       notificationId: "ntf-newest",
       userId: "usr-alice",
@@ -261,25 +244,14 @@ describe("AWS DynamoDB, EventBridge, Auth & API Integration", () => {
       createdAtIso: "2026-12-18T05:00:00.000Z",
       metadata: {} as AlertNotification["metadata"],
     };
-    const midNotif: AlertNotification = {
-      notificationId: "ntf-mid",
-      userId: "usr-alice",
-      journeyId: "jrn-3",
-      riskTier: "HIGH",
-      title: "Mid",
-      message: "Mid",
-      read: false,
-      createdAtIso: "2026-12-18T03:00:00.000Z",
-      metadata: {} as AlertNotification["metadata"],
-    };
-    const oldNotif: AlertNotification = {
-      notificationId: "ntf-old",
+    const oldUnreadNotif: AlertNotification = {
+      notificationId: "ntf-old-unread",
       userId: "usr-alice",
       journeyId: "jrn-1",
       riskTier: "MODERATE",
       title: "Old",
       message: "Old",
-      read: true,
+      read: false,
       createdAtIso: "2026-12-18T01:00:00.000Z",
       metadata: {} as AlertNotification["metadata"],
     };
@@ -287,42 +259,44 @@ describe("AWS DynamoDB, EventBridge, Auth & API Integration", () => {
     const mockDdb = {
       send: vi.fn().mockImplementation(async (cmd) => {
         if (cmd.input.Select === "COUNT") {
-          return { Count: 2 };
+          // Paginated COUNT (page 1 = 1, page 2 = 1 -> total 2 unread)
+          if (!cmd.input.ExclusiveStartKey) {
+            return {
+              Count: 1,
+              LastEvaluatedKey: { userId: "usr-alice", notificationId: "ntf-newest" },
+            };
+          }
+          return { Count: 1 };
         }
         expect(cmd.input.IndexName).toBe("ByCreatedAt");
         expect(cmd.input.ScanIndexForward).toBe(false);
         if (!cmd.input.ExclusiveStartKey) {
+          // First evaluated batch contains only read notifications -> 0 matches after filter, LastEvaluatedKey set!
           return {
-            Items: [newestNotif, midNotif],
+            Items: [],
             LastEvaluatedKey: {
               userId: "usr-alice",
-              notificationId: "ntf-mid",
-              createdAtIso: midNotif.createdAtIso,
+              notificationId: "ntf-mid-read",
+              createdAtIso: "2026-12-18T04:00:00.000Z",
             },
           };
         }
-        return { Items: [oldNotif] };
+        // Second batch contains both matching unread notifications
+        return { Items: [newestNotif, oldUnreadNotif] };
       }),
     };
 
     const page1 = await listUserNotifications(
-      { userId: "usr-alice", limit: 2 },
+      { userId: "usr-alice", unreadOnly: true, limit: 1 },
       { docClient: mockDdb, notificationsTable: "FogRouteNotifications" },
     );
 
-    expect(page1.items.map((n) => n.notificationId)).toEqual([
-      "ntf-newest",
-      "ntf-mid",
-    ]);
-    expect(page1.unreadCount).toBe(2);
+    expect(page1.items.map((n) => n.notificationId)).toEqual(["ntf-newest"]);
+    // Sliced because 2 matches found when limit=1 -> hasMore MUST be true!
     expect(page1.hasMore).toBe(true);
-
-    const page2 = await listUserNotifications(
-      { userId: "usr-alice", limit: 2, cursor: page1.nextCursor! },
-      { docClient: mockDdb, notificationsTable: "FogRouteNotifications" },
-    );
-    expect(page2.items.map((n) => n.notificationId)).toEqual(["ntf-old"]);
-    expect(page2.hasMore).toBe(false);
+    // True count across all pages = 2, NOT items.length (1)
+    expect(page1.totalCount).toBe(2);
+    expect(page1.unreadCount).toBe(2);
   });
 
   it("fails closed on AWS routes when no authentication provider or session exists", async () => {
@@ -364,109 +338,118 @@ describe("AWS DynamoDB, EventBridge, Auth & API Integration", () => {
     expect(notifRes.status).toBe(401);
   });
 
-  it("rejects spoofed userId in POST /api/journeys and executes end-to-end AWS mode with verified session", async () => {
+  it("executes atomic TransactWrite POST /api/journeys and hides internal AWS SDK errors behind safe messages", async () => {
     const verifiedSession = async () => ({
       userId: "usr-verified-1",
       provider: "cognito-test",
     });
 
-    const store = new Map<string, PersistedJourneyRecord>();
+    const journeyStore = new Map<string, PersistedJourneyRecord>();
+    const outboxStore = new Map<string, PersistedOutboxRecord>();
     const mockDdb = {
       send: vi.fn().mockImplementation(async (cmd) => {
         const name = cmd.constructor.name;
-        if (name === "PutCommand") {
-          const item = cmd.input.Item as PersistedJourneyRecord;
-          store.set(`${item.userId}#${item.journeyId}`, structuredClone(item));
+        if (name === "TransactWriteCommand") {
+          const items = cmd.input.TransactItems as Array<{
+            Put?: { Item: Record<string, unknown> };
+          }>;
+          const jrn = items[0]!.Put!.Item as unknown as PersistedJourneyRecord;
+          const obx = items[1]!.Put!.Item as unknown as PersistedOutboxRecord;
+          journeyStore.set(`${jrn.userId}#${jrn.journeyId}`, structuredClone(jrn));
+          outboxStore.set(obx.outboxId, structuredClone(obx));
           return {};
         }
-        if (name === "UpdateCommand") {
-          const { userId, journeyId } = cmd.input.Key as {
-            userId: string;
-            journeyId: string;
-          };
-          const rec = store.get(`${userId}#${journeyId}`)!;
-          rec.trackingPublished = true;
-          rec.eventDispatchStatus = "PUBLISHED";
-          return { Attributes: structuredClone(rec) };
-        }
         if (name === "QueryCommand") {
-          return { Items: Array.from(store.values()) };
+          return { Items: Array.from(journeyStore.values()) };
         }
         return {};
-      }),
-    };
-    const mockEb = {
-      send: vi.fn().mockResolvedValue({
-        FailedEntryCount: 0,
-        Entries: [{ EventId: "eb-api-1" }],
       }),
     };
 
     const postHandler = createJourneysPostHandler({
       getEnv: () => awsEnv,
       sessionVerifier: verifiedSession,
-      dynamo: { docClient: mockDdb, journeysTable: "FogRouteJourneys" },
-      eventBridge: { client: mockEb, busName: "FogRouteEventBus" },
+      dynamo: {
+        docClient: mockDdb,
+        journeysTable: "FogRouteJourneys",
+        outboxTable: "FogRouteOutbox",
+      },
     });
 
-    // Reject client-supplied userId spoofing attempt
-    const spoofReq = new NextRequest("http://localhost:3000/api/journeys", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        userId: "usr-victim",
-        itineraryId: "itin-fr-12393",
-        originCode: "PNBE",
-        destinationCode: "NDLS",
-        legs: [
-          {
-            trainNumber: "FR-12393",
-            originCode: "PNBE",
-            destinationCode: "NDLS",
-          },
-        ],
+    // Reject client-supplied userId spoofing
+    const spoofRes = await postHandler(
+      new NextRequest("http://localhost:3000/api/journeys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: "usr-victim",
+          itineraryId: "itin-fr-12393",
+          originCode: "PNBE",
+          destinationCode: "NDLS",
+          legs: [
+            {
+              trainNumber: "FR-12393",
+              originCode: "PNBE",
+              destinationCode: "NDLS",
+            },
+          ],
+        }),
       }),
-    });
-    const spoofRes = await postHandler(spoofReq);
+    );
     expect(spoofRes.status).toBe(400);
 
-    // Valid authenticated creation
-    const validReq = new NextRequest("http://localhost:3000/api/journeys", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        itineraryId: "itin-fr-12393",
-        originCode: "PNBE",
-        destinationCode: "NDLS",
-        legs: [
-          {
-            trainNumber: "FR-12393",
-            originCode: "PNBE",
-            destinationCode: "NDLS",
-          },
-        ],
+    // Valid authenticated creation writes both journey and PENDING outbox atomically
+    const validRes = await postHandler(
+      new NextRequest("http://localhost:3000/api/journeys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itineraryId: "itin-fr-12393",
+          originCode: "PNBE",
+          destinationCode: "NDLS",
+          legs: [
+            {
+              trainNumber: "FR-12393",
+              originCode: "PNBE",
+              destinationCode: "NDLS",
+            },
+          ],
+        }),
       }),
-    });
-    const validRes = await postHandler(validReq);
+    );
     expect(validRes.status).toBe(201);
     const validJson = await validRes.json();
     expect(validJson.ok).toBe(true);
-    expect(validJson.meta.dataSource).toBe("dynamodb");
     expect(validJson.data.journey.userId).toBe("usr-verified-1");
-    expect(validJson.data.eventId).toBe("eb-api-1");
+    expect(outboxStore.size).toBe(1);
 
-    // GET /api/journeys returns the persisted record for verified session
-    const getHandler = createJourneysGetHandler({
+    // GET /api/journeys sanitizes raw DynamoDB SDK errors
+    const failingGet = createJourneysGetHandler({
       getEnv: () => awsEnv,
       sessionVerifier: verifiedSession,
-      dynamo: { docClient: mockDdb, journeysTable: "FogRouteJourneys" },
+      dynamo: {
+        docClient: {
+          send: vi
+            .fn()
+            .mockRejectedValue(
+              new Error(
+                "User: arn:aws:sts::123456789012:assumed-role/secret-role is not authorized to perform dynamodb:Query",
+              ),
+            ),
+        },
+        journeysTable: "FogRouteJourneys",
+      },
     });
-    const getRes = await getHandler(
+    const errRes = await failingGet(
       new NextRequest("http://localhost:3000/api/journeys"),
     );
-    expect(getRes.status).toBe(200);
-    const getJson = await getRes.json();
-    expect(getJson.meta.dataSource).toBe("dynamodb");
-    expect(getJson.data.journeys).toHaveLength(1);
+    expect(errRes.status).toBe(502);
+    const errText = await errRes.text();
+    expect(errText).not.toContain("123456789012");
+    expect(errText).not.toContain("assumed-role");
+    const errJson = JSON.parse(errText);
+    expect(errJson.error.code).toBe("EXTERNAL_SERVICE_ERROR");
+    expect(errJson.error.details).toBeUndefined();
+    expect(errJson.meta.requestId).toBeTruthy();
   });
 });

@@ -95,10 +95,25 @@ export function withApiErrorHandling<TArgs extends unknown[]>(
   handler: (...args: TArgs) => Promise<Response>,
 ): (...args: TArgs) => Promise<Response> {
   return async (...args: TArgs) => {
+    const requestId = crypto.randomUUID();
     try {
       return await handler(...args);
     } catch (error) {
-      return apiError(error);
+      const normalized = normalizeError(error);
+      console.error(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          level: "ERROR",
+          service: "FogRouteAPI",
+          requestId,
+          code: normalized.code,
+          statusCode: normalized.statusCode,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+          errorMessage:
+            error instanceof Error ? error.message : "Unhandled API error",
+        }),
+      );
+      return apiError(error, { requestId });
     }
   };
 }

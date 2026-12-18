@@ -50,23 +50,37 @@ export async function publishJourneyTrackedEvent(
       }),
     );
   } catch (err) {
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: "ERROR",
+        service: "FogRouteEventBridge",
+        operation: "publishJourneyTrackedEvent",
+        errorName: err instanceof Error ? err.name : "UnknownError",
+        errorMessage:
+          err instanceof Error ? err.message : "Unknown EventBridge error",
+      }),
+    );
     throw new ExternalServiceError(
-      "Failed to publish JourneyTracked event to Amazon EventBridge",
-      { cause: err instanceof Error ? err.message : "Unknown AWS SDK error" },
+      "Failed to publish event to Amazon EventBridge",
     );
   }
 
   const failedCount = response.FailedEntryCount ?? 0;
   const firstEntry = response.Entries?.[0];
   if (failedCount > 0 || !firstEntry?.EventId) {
-    throw new ExternalServiceError(
-      "Amazon EventBridge rejected JourneyTracked event",
-      {
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: "ERROR",
+        service: "FogRouteEventBridge",
+        operation: "publishJourneyTrackedEvent",
         failedEntryCount: failedCount,
         errorCode: firstEntry?.ErrorCode ?? "UNKNOWN",
-        errorMessage:
-          firstEntry?.ErrorMessage ?? "Missing EventId in EventBridge response",
-      },
+      }),
+    );
+    throw new ExternalServiceError(
+      "Amazon EventBridge failed to accept the event entry",
     );
   }
 

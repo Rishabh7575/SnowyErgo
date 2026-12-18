@@ -22,10 +22,17 @@ import {
 } from "../../src/lib/engines";
 import { SeededWinterRailProvider } from "../../src/lib/providers";
 import type { Journey } from "../../src/lib/types";
-import { logStructured } from "../shared/logger";
+import { logStructured, sanitizeErrorMessage } from "../shared/logger";
 
 const SERVICE = "ConnectionRiskEvaluator";
 const NOTIFICATION_TTL_SECONDS = 30 * 24 * 60 * 60;
+const PROCESSED_EVENT_TTL_SECONDS = 14 * 24 * 60 * 60;
+
+export type SnsDeliveryState =
+  | "PENDING"
+  | "SENT"
+  | "FAILED"
+  | "SKIPPED_SNS_DISABLED";
 
 export interface RiskEvaluatorDeps {
   docClient: Pick<DynamoDBDocumentClient, "send">;
@@ -33,6 +40,7 @@ export interface RiskEvaluatorDeps {
   journeysTable: string;
   notificationsTable: string;
   alertsTopicArn: string;
+  processedEventsTable?: string;
   provider: SeededWinterRailProvider;
 }
 
@@ -45,8 +53,39 @@ function getDefaultDeps(): RiskEvaluatorDeps {
     notificationsTable:
       process.env.NOTIFICATIONS_TABLE ?? "FogRouteNotifications",
     alertsTopicArn: process.env.ALERTS_TOPIC_ARN ?? "",
+    processedEventsTable:
+      process.env.PROCESSED_EVENTS_TABLE ?? "FogRouteProcessedEvents",
     provider: new SeededWinterRailProvider(),
   };
+}
+
+async function claimProcessedEventKey(
+  docClient: Pick<DynamoDBDocumentClient, "send">,
+  processedEventsTable: string,
+  eventKey: string,
+  nowIso: string,
+): Promise<boolean> {
+  try {
+    await docClient.send(
+      new PutCommand({
+        TableName: processedEventsTable,
+        Item: {
+          eventKey,
+          service: SERVICE,
+          processedAtIso: nowIso,
+          expiresAtEpoch:
+            Math.floor(Date.now() / 1000) + PROCESSED_EVENT_TTL_SECONDS,
+        },
+        ConditionExpression: "attribute_not_exists(eventKey)",
+      }),
+    );
+    return true;
+  } catch (err) {
+    if ((err as { name?: string }).name === "ConditionalCheckFailedException") {
+      return false;
+    }
+    throw err;
+  }
 }
 
 export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
@@ -56,7 +95,12 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
       | typeof FOGROUTE_EVENT_TYPES.CONNECTION_RISK_UPDATED,
       JourneyTrackedDetail | ConnectionRiskUpdatedDetail
     >,
-  ): Promise<{ action: string; persisted?: boolean; notified: boolean }> {
+  ): Promise<{
+    action: string;
+    persisted?: boolean;
+    notified: boolean;
+    snsMessageId?: string;
+  }> {
     if (event["detail-type"] === FOGROUTE_EVENT_TYPES.JOURNEY_TRACKED) {
       const parsed = journeyTrackedDetailSchema.safeParse(event.detail);
       if (!parsed.success) {
@@ -66,6 +110,22 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
         throw new Error("Invalid JourneyTracked event payload");
       }
       const detail = parsed.data;
+
+      if (deps.processedEventsTable) {
+        const claimed = await claimProcessedEventKey(
+          deps.docClient,
+          deps.processedEventsTable,
+          `tracked#${detail.journeyId}#${detail.eventId}`,
+          detail.trackedAtIso,
+        );
+        if (!claimed) {
+          logStructured("INFO", SERVICE, "Duplicate JourneyTracked skipped", {
+            journeyId: detail.journeyId,
+            eventId: detail.eventId,
+          });
+          return { action: "DUPLICATE_SKIPPED", notified: false };
+        }
+      }
 
       const journeyRes = await deps.docClient.send(
         new GetCommand({
@@ -171,8 +231,12 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
       );
       const expiresAtEpoch =
         Math.floor(Date.now() / 1000) + NOTIFICATION_TTL_SECONDS;
+      const hasTopicArn = Boolean(deps.alertsTopicArn?.trim());
 
+      // 1. Persist notification DURABLY BEFORE any SNS Publish attempt
       let shouldPublishSns = true;
+      let priorAttemptCount = 0;
+
       try {
         await deps.docClient.send(
           new PutCommand({
@@ -188,7 +252,12 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
               message: `Effective buffer ${detail.effectiveBufferMinutes}m. ${recoverySummary}`,
               recommendedAction: detail.recommendedAction,
               read: false,
+              deliveryState: hasTopicArn ? "PENDING" : "SKIPPED_SNS_DISABLED",
               snsPublished: false,
+              attemptCount: 0,
+              lastAttemptedAtIso: null,
+              snsMessageId: null,
+              lastError: null,
               createdAtIso: detail.evaluatedAtIso,
               expiresAtEpoch,
             },
@@ -204,30 +273,48 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
             }),
           );
           const existing = existingRes.Item as
-            | { snsPublished?: boolean }
+            | {
+                snsPublished?: boolean;
+                deliveryState?: SnsDeliveryState;
+                attemptCount?: number;
+                snsMessageId?: string | null;
+              }
             | undefined;
 
-          if (existing?.snsPublished) {
+          priorAttemptCount = existing?.attemptCount ?? 0;
+
+          if (existing?.deliveryState === "SENT" || existing?.snsPublished) {
             shouldPublishSns = false;
             logStructured("INFO", SERVICE, "Duplicate notification suppressed", {
               notificationId,
               alertEpoch: detail.alertEpoch,
+              snsMessageId: existing.snsMessageId ?? undefined,
             });
           } else {
-            logStructured("INFO", SERVICE, "Retrying SNS publish for existing pending notification", {
-              notificationId,
-            });
+            logStructured(
+              "INFO",
+              SERVICE,
+              "Retrying SNS delivery for pending/failed notification",
+              {
+                notificationId,
+                priorAttemptCount,
+              },
+            );
           }
         } else {
           throw err;
         }
       }
 
-      const hasTopicArn = Boolean(deps.alertsTopicArn?.trim());
       if (!hasTopicArn) {
-        logStructured("INFO", SERVICE, "SNS topic ARN not configured; skipping SNS publish", {
-          notificationId,
-        });
+        logStructured(
+          "INFO",
+          SERVICE,
+          "SNS topic ARN not configured; skipping SNS publish",
+          {
+            notificationId,
+          },
+        );
         return {
           action: "ALERT_PERSISTED_SNS_DISABLED",
           persisted: true,
@@ -235,9 +322,24 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
         };
       }
 
-      let notified = false;
-      if (shouldPublishSns) {
-        await deps.snsClient.send(
+      if (!shouldPublishSns) {
+        logStructured("INFO", SERVICE, "Processed risk alert", {
+          notificationId,
+          alertEpoch: detail.alertEpoch,
+          snsPublished: false,
+        });
+        return {
+          action: "DUPLICATE_ALERT_SUPPRESSED",
+          persisted: true,
+          notified: false,
+        };
+      }
+
+      const attemptedAtIso = new Date().toISOString();
+      const nextAttemptCount = priorAttemptCount + 1;
+
+      try {
+        const snsRes = await deps.snsClient.send(
           new PublishCommand({
             TopicArn: deps.alertsTopicArn,
             Subject: `[FogRoute ${detail.riskTier}] Connection Alert for ${detail.journeyId}`,
@@ -253,28 +355,61 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
           }),
         );
 
+        const messageId = snsRes.MessageId ?? null;
         await deps.docClient.send(
           new UpdateCommand({
             TableName: deps.notificationsTable,
             Key: { userId: detail.userId, notificationId },
-            UpdateExpression: "SET snsPublished = :trueVal",
-            ExpressionAttributeValues: { ":trueVal": true },
+            UpdateExpression:
+              "SET deliveryState = :sent, snsPublished = :trueVal, attemptCount = :attempts, lastAttemptedAtIso = :attemptedAt, snsMessageId = :msgId, lastError = :nullVal",
+            ExpressionAttributeValues: {
+              ":sent": "SENT",
+              ":trueVal": true,
+              ":attempts": nextAttemptCount,
+              ":attemptedAt": attemptedAtIso,
+              ":msgId": messageId,
+              ":nullVal": null,
+            },
           }),
         );
-        notified = true;
+
+        logStructured("INFO", SERVICE, "Processed risk alert", {
+          notificationId,
+          alertEpoch: detail.alertEpoch,
+          snsPublished: true,
+          snsMessageId: messageId ?? undefined,
+          attemptCount: nextAttemptCount,
+        });
+
+        return {
+          action: "ALERT_PROCESSED",
+          persisted: true,
+          notified: true,
+          ...(messageId ? { snsMessageId: messageId } : {}),
+        };
+      } catch (snsErr) {
+        const safeErr = sanitizeErrorMessage(snsErr);
+        await deps.docClient.send(
+          new UpdateCommand({
+            TableName: deps.notificationsTable,
+            Key: { userId: detail.userId, notificationId },
+            UpdateExpression:
+              "SET deliveryState = :failed, attemptCount = :attempts, lastAttemptedAtIso = :attemptedAt, lastError = :err",
+            ExpressionAttributeValues: {
+              ":failed": "FAILED",
+              ":attempts": nextAttemptCount,
+              ":attemptedAt": attemptedAtIso,
+              ":err": safeErr,
+            },
+          }),
+        );
+        logStructured("ERROR", SERVICE, "SNS Publish failed; recorded attempt for retry", {
+          notificationId,
+          attemptCount: nextAttemptCount,
+          error: safeErr,
+        });
+        throw snsErr;
       }
-
-      logStructured("INFO", SERVICE, "Processed risk alert", {
-        notificationId,
-        alertEpoch: detail.alertEpoch,
-        snsPublished: notified,
-      });
-
-      return {
-        action: "ALERT_PROCESSED",
-        persisted: true,
-        notified,
-      };
     }
 
     return { action: "IGNORED_EVENT", notified: false };

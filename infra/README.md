@@ -4,31 +4,42 @@ This directory contains the AWS Serverless Application Model (SAM) template (`in
 
 ---
 
-## 1. Architecture Overview
+## 1. Architecture Overview & Transactional Outbox Flow
 
 ```text
-EventBridge Schedule (rate(15 minutes))
-        │
-        ▼
-[Lambda: ScheduledJourneyMonitor] ──► DynamoDB: FogRouteTelemetry (TTL 7d)
-        │
-        ▼ (TrainDisruptionDetected)
-[EventBridge: FogRouteEventBus]
-        │
-        ▼
-[Lambda: DisruptionProcessor] ──► Evaluates ACTIVE FogRouteJourneys (risk-engine.ts)
-        │
-        ▼ (ConnectionRiskUpdated)
-[EventBridge: FogRouteEventBus]
-        │
-        ▼
-[Lambda: ConnectionRiskEvaluator] ──► recovery-engine.ts + DynamoDB: FogRouteNotifications (TTL 30d)
-        │
-        └──► Amazon SNS: FogRouteAlertsTopic (Optional Email Alert on HIGH/CRITICAL)
+POST /api/journeys (Next.js SSR)
+        │  [TransactWriteItems]
+        ├──► DynamoDB: FogRouteJourneys (ACTIVE, trackingPublished: false)
+        └──► DynamoDB: FogRouteOutbox (PENDING, outboxId: obx-tracked-<journeyId>)
+                     │  DynamoDB Stream (Filter: status IN [PENDING, FAILED])
+                     ▼
+             [Lambda: OutboxPublisher] ──(PutEvents)──► [EventBridge: FogRouteEventBus]
+                     │                                           │
+                     └─ marks PUBLISHED / FAILED (+DLQ)          │
+                                                                 ▼
+EventBridge Schedule (rate(15m)) ──► [ScheduledJourneyMonitor] ──(TrainDisruptionDetected)──► EventBridge
+        │  (also sweeps stale PENDING/FAILED outbox >60s)                                        │
+        ▼                                                                                         ▼
+DynamoDB: FogRouteTelemetry (TTL 7d)                                          [Lambda: DisruptionProcessor]
+                                                                                     │  [TransactWriteItems]
+                                                                                     ├──► FogRouteProcessedEvents (dedup, 14d TTL)
+                                                                                     ├──► FogRouteJourneys (updated risk + epoch)
+                                                                                     └──► FogRouteOutbox (if material transition)
+                                                                                                   │ (ConnectionRiskUpdated)
+                                                                                                   ▼
+                                                                             [Lambda: ConnectionRiskEvaluator]
+                                                                                     ├──► FogRouteProcessedEvents (JourneyTracked dedup)
+                                                                                     ├──► FogRouteNotifications (PENDING -> SENT / FAILED)
+                                                                                     └──► Amazon SNS: FogRouteAlertsTopic (At-Least-Once Email)
 ```
 
-- **No duplicated engine logic:** All three Lambda handlers import `evaluateJourneyConnections`, `recommendAlternativeRoutes`, and `SeededWinterRailProvider` directly from `src/lib/`.
-- **Idempotency:** Telemetry writes and notification writes use DynamoDB `ConditionExpression` (`attribute_not_exists(...)`) so EventBridge retries never create duplicate alerts.
+### Consistency, Idempotency & Recovery Guarantees
+- **No duplicated engine logic:** All Lambda handlers import `evaluateJourneyConnections`, `recommendAlternativeRoutes`, and `SeededWinterRailProvider` directly from `src/lib/`.
+- **Transactional Outbox (`FogRouteOutbox`):** `POST /api/journeys` and `DisruptionProcessor` persist domain state and outbox events atomically with `TransactWriteItems`, eliminating the DB-to-EventBridge dual-write failure window. `OutboxPublisher` consumes DynamoDB Streams (`ReportBatchItemFailures` + `LambdaAsyncFailureDLQ`) and marks outbox items `PUBLISHED` conditionally. Any stale `PENDING`/`FAILED` entries older than 60 seconds are swept by `ScheduledJourneyMonitor` via `ByStatus` GSI.
+- **Consumer Idempotency (`FogRouteProcessedEvents` + Out-of-Order Guard):** Consumers atomically record `eventKey` (`ConditionExpression: attribute_not_exists(eventKey)`) inside `TransactWriteItems` or before processing. Additionally, `DisruptionProcessor` treats `delayMinutes` as a cumulative absolute delay from scheduled timetable timestamps (`scheduledArrivalIso + delayMinutes`) and skips events whose `observedAtIso` is older than the leg's recorded `observedAtIso`. Material risk transitions alone emit `ConnectionRiskUpdated`.
+- **Notification Persistence & SNS At-Least-Once Semantics:** Notifications are durably persisted to `FogRouteNotifications` (`deliveryState: "PENDING"`, `attemptCount: 0`) **before** calling `sns:Publish`. Success records `deliveryState: "SENT"`, `snsMessageId`, and `lastAttemptedAtIso`; failures record `deliveryState: "FAILED"`, incremented `attemptCount`, and sanitized `lastError` before rethrowing for Lambda async retry (`MaximumRetryAttempts: 2`) -> `LambdaAsyncFailureDLQ`. Because SNS email dispatch is an external side effect without two-phase commit, a process crash strictly after `sns:Publish` succeeds and before DynamoDB records `"SENT"` can produce one duplicate email on retry (at-least-once delivery), while duplicate alerts with `"SENT"` status are suppressed.
+- **DLQ Recovery Procedure:** Inspect messages in `EventBridgeDeliveryDLQ` or `LambdaAsyncFailureDLQ` via CloudWatch Alarm (`EventBridgeDeliveryDLQAlarm` / `LambdaAsyncFailureDLQAlarm` on `FogRouteOpsAlarmsTopic`), verify root cause in `/aws/lambda/<stack>-*` logs using structured correlation IDs, fix transient downstream limits, and redrive or replay the event cleanly — downstream consumers remain idempotent.
+- **Operational & Cost Justification:** `FogRouteOutbox` and `FogRouteProcessedEvents` use On-Demand (`PAY_PER_REQUEST`) billing with TTL cleanup (30d and 14d), and `OutboxPublisher` uses a Stream `FilterCriteria` (`PENDING`/`FAILED` only) so `PUBLISHED` transitions incur zero extra Lambda invocations. This adds \$0 when idle and remains within AWS Free Tier (2.5M stream reads/mo, 1M Lambda requests/mo).
 
 ---
 
@@ -39,13 +50,15 @@ EventBridge Schedule (rate(15 minutes))
 | **DynamoDB** | `FogRouteJourneys` | `PK: userId`, `SK: journeyId`; GSIs `ByStatus`, `ByCorridorStatus`; On-Demand; SSE; **PITR + DeletionProtection + Retain** |
 | **DynamoDB** | `FogRouteTelemetry` | `PK: trainId`, `SK: observedAt`; On-Demand; SSE; **7-day TTL (`expiresAtEpoch`) + DeletionProtection + Retain (PITR disabled: ephemeral snapshots)** |
 | **DynamoDB** | `FogRouteNotifications` | `PK: userId`, `SK: notificationId`; LSI `ByCreatedAt` (`createdAtIso`); On-Demand; SSE; **30-day TTL + PITR + DeletionProtection + Retain** |
+| **DynamoDB** | `FogRouteOutbox` | `PK: outboxId`; GSI `ByStatus` (`status`, `createdAtIso`); Streams (`NEW_IMAGE`); On-Demand; SSE; **30-day TTL + PITR + DeletionProtection + Retain** |
+| **DynamoDB** | `FogRouteProcessedEvents` | `PK: eventKey`; On-Demand; SSE; **14-day TTL + DeletionProtection + Retain (PITR disabled: transient dedup keys)** |
 | **SQS** | `EventBridgeDeliveryDLQ`, `LambdaAsyncFailureDLQ` | 14-day retention (`1209600s`), SSE-SQS encrypted dead-letter queues for delivery vs execution failures |
 | **EventBridge** | `FogRouteEventBus` | Custom bus + rules for `JourneyTracked`, `TrainDisruptionDetected`, `ConnectionRiskUpdated`, plus `ScheduledMonitoringRule` |
-| **Lambda** | `ScheduledJourneyMonitor`, `DisruptionProcessor`, `ConnectionRiskEvaluator` | Node.js 22 (`esbuild`), 256 MB, 30s timeout, guarded `ReservedConcurrentExecutions` (`2`/`5`/`5`, `MinValue: 1`) |
+| **Lambda** | `ScheduledJourneyMonitor`, `DisruptionProcessor`, `ConnectionRiskEvaluator`, `OutboxPublisher` | Node.js 22 (`esbuild`), 256 MB, 30s timeout, guarded `ReservedConcurrentExecutions` (`2`/`5`/`5`/`5`, `MinValue: 1`) |
 | **SNS** | `FogRouteAlertsTopic`, `FogRouteOpsAlarmsTopic` | Strictly separated user journey alerts (`NotificationEmail`) vs operational CloudWatch alarms (`OperationalAlertEmail`) |
-| **CloudWatch** | 3 Log Groups + 11 Operational Alarms | 7-day log retention; DLQ, Error, Throttle & sustained Duration (>=24s) alarms with `TreatMissingData: notBreaching` |
+| **CloudWatch** | 4 Log Groups + 14 Operational Alarms | 7-day log retention; DLQ, Error, Throttle & sustained Duration (>=24s) alarms with `TreatMissingData: notBreaching` |
 | **Cognito** | `FogRouteUserPool`, `FogRouteUserPoolClient`, `FogRouteUserPoolDomain` | Email login & verification, public OAuth 2.0 Code + PKCE client (`GenerateSecret: false`), Hosted UI domain |
-| **IAM** | 3 Lambda Roles + conditional `AmplifyGen3ExecutionRole` | `AmplifyGen3ExecutionRole` (`Condition: HasAmplifyAppName`) trusts `amplifygen3.amazonaws.com` with `SourceAccount` + `ArnLike` |
+| **IAM** | 4 Lambda Roles + conditional `AmplifyGen3ExecutionRole` | `AmplifyGen3ExecutionRole` (`Condition: HasAmplifyAppName`) trusts `amplifygen3.amazonaws.com` with `SourceAccount` + `ArnLike` |
 
 ---
 

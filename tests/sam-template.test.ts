@@ -80,4 +80,15 @@ describe("SAM Template Regression Checks (infra/template.yaml)", () => {
     expect(template).toContain("CognitoCallbackUrls:");
     expect(template).toContain("CognitoDomainPrefix:");
   });
+
+  it("defines DynamoDB Streams OutboxPublisher, FogRouteOutbox, and FogRouteProcessedEvents tables", () => {
+    expect(template).toContain("FogRouteOutboxTable:");
+    expect(template).toContain("FogRouteProcessedEventsTable:");
+    expect(template).toContain("OutboxPublisherFunction:");
+    expect(template).toContain("OutboxStreamMapping:");
+    expect(template).toContain("StreamViewType: NEW_IMAGE");
+    expect(template).toContain("OutboxPublisherErrorsAlarm:");
+    expect(template).toContain("OutboxPublisherThrottlesAlarm:");
+    expect(template).toContain("OutboxPublisherDurationAlarm:");
+  });
 });

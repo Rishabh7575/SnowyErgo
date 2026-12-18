@@ -575,8 +575,9 @@ describe("Amazon Cognito Authentication, JWT Verification, PKCE & CSRF Security"
         },
       }),
     );
-    // 1 query from GET /api/journeys + 2 queries (items + unread COUNT) from GET /api/notifications, all scoped strictly to Alice's verified sub
+    // 1 query from GET /api/journeys + 3 queries (ByCreatedAt items + unread COUNT + total COUNT) from GET /api/notifications
     expect(queryCalls).toEqual([
+      "sub-alice-only",
       "sub-alice-only",
       "sub-alice-only",
       "sub-alice-only",

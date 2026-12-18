@@ -20,6 +20,7 @@ export interface DynamoTableNames {
   journeys: string;
   telemetry: string;
   notifications: string;
+  outbox: string;
 }
 
 export interface EventBridgeConfig {
@@ -76,6 +77,7 @@ export function getDynamoTableNames(
     journeys: env.DYNAMODB_TABLE_JOURNEYS,
     telemetry: env.DYNAMODB_TABLE_TELEMETRY,
     notifications: env.DYNAMODB_TABLE_NOTIFICATIONS,
+    outbox: env.DYNAMODB_TABLE_OUTBOX,
   };
 }
 

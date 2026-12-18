@@ -124,11 +124,15 @@ export interface NormalizedError {
 
 export function normalizeError(error: unknown): NormalizedError {
   if (error instanceof AppError) {
+    // Only ValidationError intentionally exposes structured input field issues;
+    // internal Configuration/ExternalService details remain strictly in server logs.
+    const exposeDetails =
+      error.code === "VALIDATION_ERROR" && error.details !== undefined;
     return {
       code: error.code,
       message: error.message,
       statusCode: error.statusCode,
-      ...(error.details !== undefined ? { details: error.details } : {}),
+      ...(exposeDetails ? { details: error.details } : {}),
     };
   }
 

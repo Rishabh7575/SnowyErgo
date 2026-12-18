@@ -31,7 +31,7 @@ describe("API response and error utilities", () => {
     }
   });
 
-  it("sanitizes unknown errors in apiError responses", async () => {
+  it("sanitizes unknown errors and strips internal causes from ExternalServiceError responses", async () => {
     const response = apiError(new Error("sensitive internal trace"));
     expect(response.status).toBe(500);
 
@@ -39,6 +39,7 @@ describe("API response and error utilities", () => {
     expect(body.ok).toBe(false);
     expect(body.error.code).toBe("INTERNAL_ERROR");
     expect(body.error.message).toBe("An unexpected error occurred");
+    expect(body.error.details).toBeUndefined();
   });
 
   it("preserves operational ValidationError message and status", async () => {

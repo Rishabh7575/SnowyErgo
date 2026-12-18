@@ -3,6 +3,8 @@ import type { RiskTier } from "@/lib/types";
 
 export const FOGROUTE_EVENT_SOURCE = "fogroute.platform" as const;
 
+export type EventDispatchStatus = "PENDING" | "PUBLISHED" | "FAILED";
+
 export const FOGROUTE_EVENT_TYPES = {
   JOURNEY_TRACKED: "JourneyTracked",
   TRAIN_DISRUPTION_DETECTED: "TrainDisruptionDetected",
@@ -75,6 +77,21 @@ export function buildIdempotentNotificationId(
   alertEpoch: number,
 ): string {
   return `ntf-${journeyId}-${connectionId}-${riskTier.toLowerCase()}-e${alertEpoch}`;
+}
+
+export function buildJourneyTrackedOutboxId(journeyId: string): string {
+  return `obx-tracked-${journeyId}`;
+}
+
+export function buildConnectionRiskOutboxId(
+  journeyId: string,
+  connectionId: string,
+  riskTier: RiskTier,
+  alertEpoch: number,
+  sourceEventId?: string,
+): string {
+  const base = `obx-risk-${journeyId}-${connectionId}-${riskTier.toLowerCase()}-e${alertEpoch}`;
+  return sourceEventId ? `${base}-${sourceEventId}` : base;
 }
 
 export function getWorstRiskTier(

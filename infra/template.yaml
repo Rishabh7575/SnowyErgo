@@ -49,6 +49,11 @@ Parameters:
     Default: 5
     MinValue: 1
     Description: Reserved concurrency cap for ConnectionRiskEvaluator.
+  OutboxPublisherReservedConcurrency:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    Description: Reserved concurrency cap for OutboxPublisher.
   CognitoCallbackUrls:
     Type: CommaDelimitedList
     Default: "http://localhost:3000/api/auth/callback"
@@ -198,6 +203,66 @@ Resources:
           Projection:
             ProjectionType: ALL
 
+  FogRouteOutboxTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: FogRouteOutbox
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAtEpoch
+        Enabled: true
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
+      AttributeDefinitions:
+        - AttributeName: outboxId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: createdAtIso
+          AttributeType: S
+      KeySchema:
+        - AttributeName: outboxId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: ByStatus
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: createdAtIso
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  FogRouteProcessedEventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: FogRouteProcessedEvents
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      # Transient consumer idempotency records with 14-day TTL; PITR disabled to avoid backup cost
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAtEpoch
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: eventKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: eventKey
+          KeyType: HASH
+
   # ============================================================================
   # 2. Amazon SNS Topic & Optional Conditional Email Subscription
   # ============================================================================
@@ -313,6 +378,12 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-ConnectionRiskEvaluator"
       RetentionInDays: 7
 
+  OutboxPublisherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-OutboxPublisher"
+      RetentionInDays: 7
+
   # ============================================================================
   # 5. Least-Privilege IAM Roles for Lambda & Amplify SSR Compute
   # ============================================================================
@@ -339,13 +410,23 @@ Resources:
               - Effect: Allow
                 Action:
                   - dynamodb:Query
+                  - dynamodb:UpdateItem
                 Resource:
                   - !GetAtt FogRouteJourneysTable.Arn
                   - !Sub "${FogRouteJourneysTable.Arn}/index/ByStatus"
               - Effect: Allow
                 Action:
+                  - dynamodb:Query
+                  - dynamodb:UpdateItem
+                Resource:
+                  - !GetAtt FogRouteOutboxTable.Arn
+                  - !Sub "${FogRouteOutboxTable.Arn}/index/ByStatus"
+              - Effect: Allow
+                Action:
                   - dynamodb:PutItem
-                Resource: !GetAtt FogRouteTelemetryTable.Arn
+                Resource:
+                  - !GetAtt FogRouteTelemetryTable.Arn
+                  - !GetAtt FogRouteProcessedEventsTable.Arn
               - Effect: Allow
                 Action:
                   - events:PutEvents
@@ -378,7 +459,10 @@ Resources:
               - Effect: Allow
                 Action:
                   - dynamodb:PutItem
-                Resource: !GetAtt FogRouteTelemetryTable.Arn
+                Resource:
+                  - !GetAtt FogRouteTelemetryTable.Arn
+                  - !GetAtt FogRouteProcessedEventsTable.Arn
+                  - !GetAtt FogRouteOutboxTable.Arn
               - Effect: Allow
                 Action:
                   - dynamodb:Query
@@ -386,10 +470,6 @@ Resources:
                 Resource:
                   - !GetAtt FogRouteJourneysTable.Arn
                   - !Sub "${FogRouteJourneysTable.Arn}/index/ByCorridorStatus"
-              - Effect: Allow
-                Action:
-                  - events:PutEvents
-                Resource: !GetAtt FogRouteEventBus.Arn
               - Effect: Allow
                 Action:
                   - sqs:SendMessage
@@ -428,8 +508,60 @@ Resources:
                 Resource: !GetAtt FogRouteNotificationsTable.Arn
               - Effect: Allow
                 Action:
+                  - dynamodb:PutItem
+                Resource: !GetAtt FogRouteProcessedEventsTable.Arn
+              - Effect: Allow
+                Action:
                   - sns:Publish
                 Resource: !Ref FogRouteAlertsTopic
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt LambdaAsyncFailureDLQ.Arn
+
+  OutboxPublisherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: OutboxPublisherLeastPrivilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${OutboxPublisherLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:DescribeStream
+                  - dynamodb:ListStreams
+                Resource: !GetAtt FogRouteOutboxTable.StreamArn
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt FogRouteOutboxTable.Arn
+                  - !Sub "${FogRouteOutboxTable.Arn}/index/ByStatus"
+              - Effect: Allow
+                Action:
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt FogRouteJourneysTable.Arn
+              - Effect: Allow
+                Action:
+                  - events:PutEvents
+                Resource: !GetAtt FogRouteEventBus.Arn
               - Effect: Allow
                 Action:
                   - sqs:SendMessage
@@ -472,8 +604,9 @@ Resources:
                   - !Sub "${FogRouteNotificationsTable.Arn}/index/ByCreatedAt"
               - Effect: Allow
                 Action:
-                  - events:PutEvents
-                Resource: !GetAtt FogRouteEventBus.Arn
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                Resource: !GetAtt FogRouteOutboxTable.Arn
               - Effect: Allow
                 Action:
                   - logs:CreateLogGroup
@@ -516,6 +649,8 @@ Resources:
         Variables:
           JOURNEYS_TABLE: !Ref FogRouteJourneysTable
           TELEMETRY_TABLE: !Ref FogRouteTelemetryTable
+          OUTBOX_TABLE: !Ref FogRouteOutboxTable
+          PROCESSED_EVENTS_TABLE: !Ref FogRouteProcessedEventsTable
           EVENT_BUS_NAME: !Ref FogRouteEventBus
 
   DisruptionProcessorFunction:
@@ -547,6 +682,8 @@ Resources:
         Variables:
           JOURNEYS_TABLE: !Ref FogRouteJourneysTable
           TELEMETRY_TABLE: !Ref FogRouteTelemetryTable
+          OUTBOX_TABLE: !Ref FogRouteOutboxTable
+          PROCESSED_EVENTS_TABLE: !Ref FogRouteProcessedEventsTable
           EVENT_BUS_NAME: !Ref FogRouteEventBus
 
   ConnectionRiskEvaluatorFunction:
@@ -578,7 +715,51 @@ Resources:
         Variables:
           JOURNEYS_TABLE: !Ref FogRouteJourneysTable
           NOTIFICATIONS_TABLE: !Ref FogRouteNotificationsTable
+          PROCESSED_EVENTS_TABLE: !Ref FogRouteProcessedEventsTable
           ALERTS_TOPIC_ARN: !Ref FogRouteAlertsTopic
+
+  OutboxPublisherFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: false
+        Target: "es2022"
+        Sourcemap: true
+        EntryPoints:
+          - aws/lambdas/outbox-publisher.ts
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-OutboxPublisher"
+      CodeUri: ../
+      Handler: outbox-publisher.handler
+      Role: !GetAtt OutboxPublisherRole.Arn
+      ReservedConcurrentExecutions: !Ref OutboxPublisherReservedConcurrency
+      LoggingConfig:
+        LogGroup: !Ref OutboxPublisherLogGroup
+      Environment:
+        Variables:
+          OUTBOX_TABLE: !Ref FogRouteOutboxTable
+          JOURNEYS_TABLE: !Ref FogRouteJourneysTable
+          EVENT_BUS_NAME: !Ref FogRouteEventBus
+
+  OutboxStreamMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt FogRouteOutboxTable.StreamArn
+      FunctionName: !Ref OutboxPublisherFunction
+      StartingPosition: TRIM_HORIZON
+      BatchSize: 10
+      MaximumBatchingWindowInSeconds: 1
+      MaximumRetryAttempts: 3
+      BisectBatchOnFunctionError: true
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
+      FilterCriteria:
+        Filters:
+          - Pattern: '{"dynamodb":{"NewImage":{"status":{"S":["PENDING","FAILED"]}}}}'
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt LambdaAsyncFailureDLQ.Arn
 
   # ============================================================================
   # 7. EventBridge Rules & Lambda Invoke Permissions
@@ -979,6 +1160,65 @@ Resources:
       AlarmActions:
         - !Ref FogRouteOpsAlarmsTopic
 
+  OutboxPublisherErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-OutboxPublisher-Errors"
+      AlarmDescription: Alerts when OutboxPublisher fails to dispatch outbox events to EventBridge.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref OutboxPublisherFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 2
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  OutboxPublisherThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-OutboxPublisher-Throttles"
+      AlarmDescription: Alerts when OutboxPublisher invocations are throttled.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref OutboxPublisherFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  OutboxPublisherDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-OutboxPublisher-Duration"
+      AlarmDescription: Alerts on sustained average duration >= 24s (80% of 30s timeout).
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref OutboxPublisherFunction
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 24000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
 Outputs:
   DeployedRegion:
     Description: AWS region where this stack is deployed
@@ -989,6 +1229,10 @@ Outputs:
     Value: !Ref FogRouteTelemetryTable
   NotificationsTableName:
     Value: !Ref FogRouteNotificationsTable
+  OutboxTableName:
+    Value: !Ref FogRouteOutboxTable
+  ProcessedEventsTableName:
+    Value: !Ref FogRouteProcessedEventsTable
   EventBusName:
     Value: !Ref FogRouteEventBus
   EventBusArn:

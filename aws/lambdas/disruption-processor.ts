@@ -7,10 +7,12 @@ import {
   DynamoDBDocumentClient,
   PutCommand,
   QueryCommand,
+  TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { EventBridgeEvent } from "aws-lambda";
 import {
+  buildConnectionRiskOutboxId,
   FOGROUTE_EVENT_SOURCE,
   FOGROUTE_EVENT_TYPES,
   getWorstRiskTier,
@@ -27,11 +29,22 @@ import { logStructured } from "../shared/logger";
 
 const SERVICE = "DisruptionProcessor";
 const TELEMETRY_TTL_SECONDS = 7 * 24 * 60 * 60;
+const PROCESSED_EVENT_TTL_SECONDS = 14 * 24 * 60 * 60;
+const OUTBOX_TTL_SECONDS = 30 * 24 * 60 * 60;
+const MATERIAL_BUFFER_CHANGE_THRESHOLD_MINS = 10;
 
 export interface PersistedCorridorJourney extends Journey {
   corridorId: string;
   riskTier?: RiskTier;
   alertEpoch?: number;
+  connectionRisks?: Array<{
+    connectionId: string;
+    riskTier: RiskTier;
+    effectiveTransferBufferMinutes: number;
+    explanation: string;
+    recommendedAction: string;
+  }>;
+  lastEvaluatedEventId?: string;
 }
 
 export interface DisruptionProcessorDeps {
@@ -40,6 +53,8 @@ export interface DisruptionProcessorDeps {
   journeysTable: string;
   telemetryTable: string;
   eventBusName: string;
+  outboxTable?: string;
+  processedEventsTable?: string;
   provider: SeededWinterRailProvider;
 }
 
@@ -51,45 +66,89 @@ function getDefaultDeps(): DisruptionProcessorDeps {
     journeysTable: process.env.JOURNEYS_TABLE ?? "FogRouteJourneys",
     telemetryTable: process.env.TELEMETRY_TABLE ?? "FogRouteTelemetry",
     eventBusName: process.env.EVENT_BUS_NAME ?? "FogRouteEventBus",
+    outboxTable: process.env.OUTBOX_TABLE ?? "FogRouteOutbox",
+    processedEventsTable:
+      process.env.PROCESSED_EVENTS_TABLE ?? "FogRouteProcessedEvents",
     provider: new SeededWinterRailProvider(),
   };
 }
 
-function applyDisruptionToJourney(
+/**
+ * Applies `detail.delayMinutes` as an ABSOLUTE cumulative delay relative to
+ * scheduled timetable timestamps (`scheduledArrivalIso + delayMinutes`), so
+ * repeated evaluations remain idempotent.
+ *
+ * Out-of-order guard: skips legs whose existing `metadata.observedAtIso` is
+ * strictly newer than `detail.observedAtIso`.
+ * Departure guard: only adjusts `estimatedDepartureIso` if `detail.observedAtIso`
+ * is strictly prior to the leg's `scheduledDepartureIso`; once a leg has already
+ * departed its origin station, subsequent en-route fog delays shift arrival only.
+ */
+export function applyDisruptionToJourney(
   journey: PersistedCorridorJourney,
   detail: TrainDisruptionDetectedDetail,
-): { updatedJourney: PersistedCorridorJourney; affected: boolean } {
+): {
+  updatedJourney: PersistedCorridorJourney;
+  affected: boolean;
+  skippedOutOfOrder: boolean;
+} {
   const updated = structuredClone(journey);
   const updatedLegIds = new Set<string>();
+  let skippedOutOfOrder = false;
+  const eventObsMs = Date.parse(detail.observedAtIso);
 
   for (const leg of updated.legs) {
     if (
-      leg.trainId === detail.trainId ||
-      leg.trainNumber === detail.trainNumber
+      leg.trainId !== detail.trainId &&
+      leg.trainNumber !== detail.trainNumber
     ) {
-      updatedLegIds.add(leg.legId);
-      leg.estimatedDelayMinutes = detail.delayMinutes;
-      leg.estimatedArrivalIso = addMinutesToIso(
-        leg.scheduledArrivalIso,
-        detail.delayMinutes,
-      );
+      continue;
+    }
+
+    const existingObsMs = leg.metadata?.observedAtIso
+      ? Date.parse(leg.metadata.observedAtIso)
+      : Number.NaN;
+    if (
+      !Number.isNaN(existingObsMs) &&
+      !Number.isNaN(eventObsMs) &&
+      eventObsMs < existingObsMs
+    ) {
+      skippedOutOfOrder = true;
+      continue;
+    }
+
+    updatedLegIds.add(leg.legId);
+    // delayMinutes is defined strictly as cumulative absolute delay from schedule
+    leg.estimatedDelayMinutes = detail.delayMinutes;
+    leg.estimatedArrivalIso = addMinutesToIso(
+      leg.scheduledArrivalIso,
+      detail.delayMinutes,
+    );
+
+    const schedDepMs = Date.parse(leg.scheduledDepartureIso);
+    if (!Number.isNaN(eventObsMs) && !Number.isNaN(schedDepMs) && eventObsMs < schedDepMs) {
       leg.estimatedDepartureIso = addMinutesToIso(
         leg.scheduledDepartureIso,
-        Math.min(detail.delayMinutes, leg.estimatedDelayMinutes),
+        detail.delayMinutes,
       );
-      leg.statusCode = detail.statusCode as TrainStatusCode;
-      leg.metadata = {
-        ...leg.metadata,
-        observedAtIso: detail.observedAtIso,
-        fetchedAtIso: detail.observedAtIso,
-        freshnessAgeMinutes: 0,
-        availability: "AVAILABLE",
-      };
     }
+
+    leg.statusCode = detail.statusCode as TrainStatusCode;
+    leg.metadata = {
+      ...leg.metadata,
+      observedAtIso: detail.observedAtIso,
+      fetchedAtIso: detail.observedAtIso,
+      freshnessAgeMinutes: 0,
+      availability: "AVAILABLE",
+    };
   }
 
   if (updatedLegIds.size === 0) {
-    return { updatedJourney: updated, affected: false };
+    return {
+      updatedJourney: updated,
+      affected: false,
+      skippedOutOfOrder,
+    };
   }
 
   for (const conn of updated.connections) {
@@ -109,10 +168,21 @@ function applyDisruptionToJourney(
           ) / 100;
       }
     }
+    if (updatedLegIds.has(conn.outgoingLegId)) {
+      const outgoing = updated.legs.find((l) => l.legId === conn.outgoingLegId);
+      if (outgoing) {
+        conn.transferWindow.outgoingDepartureEstimatedIso =
+          outgoing.estimatedDepartureIso;
+      }
+    }
   }
 
   updated.updatedAtIso = detail.observedAtIso;
-  return { updatedJourney: updated, affected: true };
+  return {
+    updatedJourney: updated,
+    affected: true,
+    skippedOutOfOrder,
+  };
 }
 
 function computeNextAlertEpoch(
@@ -134,6 +204,31 @@ function computeNextAlertEpoch(
     return 1;
   }
   return currentEpoch;
+}
+
+function hasMaterialRiskTransition(params: {
+  previousRiskTier: RiskTier;
+  newRiskTier: RiskTier;
+  previousEpoch: number;
+  nextEpoch: number;
+  previousWorstBuffer?: number;
+  newWorstBuffer: number;
+}): boolean {
+  if (params.previousRiskTier !== params.newRiskTier) {
+    return true;
+  }
+  if (params.nextEpoch !== params.previousEpoch) {
+    return true;
+  }
+  if (
+    (params.newRiskTier === "HIGH" || params.newRiskTier === "CRITICAL") &&
+    params.previousWorstBuffer !== undefined &&
+    Math.abs(params.newWorstBuffer - params.previousWorstBuffer) >=
+      MATERIAL_BUFFER_CHANGE_THRESHOLD_MINS
+  ) {
+    return true;
+  }
+  return false;
 }
 
 async function queryActiveCorridorJourneysPaginated(
@@ -181,6 +276,7 @@ export function createDisruptionProcessorHandler(
     journeysScanned: number;
     journeysEvaluated: number;
     riskEventsEmitted: number;
+    duplicatesSkipped: number;
   }> {
     const parsed = trainDisruptionDetectedDetailSchema.safeParse(event.detail);
     if (!parsed.success) {
@@ -194,7 +290,7 @@ export function createDisruptionProcessorHandler(
     const expiresAtEpoch =
       Math.floor(Date.now() / 1000) + TELEMETRY_TTL_SECONDS;
 
-    // Persist disruption snapshot idempotently
+    // Persist disruption telemetry snapshot idempotently
     try {
       await deps.docClient.send(
         new PutCommand({
@@ -226,12 +322,18 @@ export function createDisruptionProcessorHandler(
     );
 
     let journeysEvaluated = 0;
-    const riskEvents: Array<{
+    let duplicatesSkipped = 0;
+    let outboxQueuedCount = 0;
+    const directRiskEvents: Array<{
       Source: string;
       DetailType: string;
       EventBusName: string;
       Detail: string;
     }> = [];
+
+    const useAtomicOutbox = Boolean(
+      deps.outboxTable && deps.processedEventsTable,
+    );
 
     for (const rawJourney of corridorJourneys) {
       const { updatedJourney, affected } = applyDisruptionToJourney(
@@ -242,6 +344,11 @@ export function createDisruptionProcessorHandler(
         continue;
       }
 
+      if (rawJourney.lastEvaluatedEventId === detail.eventId) {
+        duplicatesSkipped += 1;
+        continue;
+      }
+
       const risks = await evaluateJourneyConnections(
         updatedJourney,
         deps.provider,
@@ -249,7 +356,6 @@ export function createDisruptionProcessorHandler(
       );
 
       if (risks.length === 0) continue;
-      journeysEvaluated += 1;
 
       const worstTier = getWorstRiskTier(risks.map((r) => r.riskTier));
       let worstConnRisk = risks[0]!;
@@ -266,35 +372,24 @@ export function createDisruptionProcessorHandler(
       }
 
       const previousRiskTier: RiskTier = rawJourney.riskTier ?? "LOW";
+      const previousEpoch = rawJourney.alertEpoch ?? 0;
       const nextAlertEpoch = computeNextAlertEpoch(
         previousRiskTier,
         worstTier,
-        rawJourney.alertEpoch ?? 0,
+        previousEpoch,
       );
+      const prevWorstBuffer = rawJourney.connectionRisks?.find(
+        (c) => c.connectionId === worstConnRisk.connectionId,
+      )?.effectiveTransferBufferMinutes;
 
-      await deps.docClient.send(
-        new UpdateCommand({
-          TableName: deps.journeysTable,
-          Key: { userId: rawJourney.userId, journeyId: rawJourney.journeyId },
-          UpdateExpression:
-            "SET legs = :legs, connections = :conns, riskTier = :tier, alertEpoch = :epoch, connectionRisks = :risks, updatedAtIso = :updated, lastEvaluatedEventId = :evtId",
-          ExpressionAttributeValues: {
-            ":legs": updatedJourney.legs,
-            ":conns": updatedJourney.connections,
-            ":tier": worstTier,
-            ":epoch": nextAlertEpoch,
-            ":risks": risks.map((r) => ({
-              connectionId: r.connectionId,
-              riskTier: r.riskTier,
-              effectiveTransferBufferMinutes: r.effectiveTransferBufferMinutes,
-              explanation: r.explanation,
-              recommendedAction: r.recommendedAction,
-            })),
-            ":updated": detail.observedAtIso,
-            ":evtId": detail.eventId,
-          },
-        }),
-      );
+      const shouldEmit = hasMaterialRiskTransition({
+        previousRiskTier,
+        newRiskTier: worstTier,
+        previousEpoch,
+        nextEpoch: nextAlertEpoch,
+        previousWorstBuffer: prevWorstBuffer,
+        newWorstBuffer: worstConnRisk.effectiveTransferBufferMinutes,
+      });
 
       const riskDetail: ConnectionRiskUpdatedDetail = {
         eventId: `${detail.eventId}-${worstConnRisk.connectionId}`,
@@ -312,18 +407,147 @@ export function createDisruptionProcessorHandler(
         evaluatedAtIso: worstConnRisk.evaluatedAtIso,
       };
 
-      riskEvents.push({
-        Source: FOGROUTE_EVENT_SOURCE,
-        DetailType: FOGROUTE_EVENT_TYPES.CONNECTION_RISK_UPDATED,
-        EventBusName: deps.eventBusName,
-        Detail: JSON.stringify(riskDetail),
-      });
+      const serializedRisks = risks.map((r) => ({
+        connectionId: r.connectionId,
+        riskTier: r.riskTier,
+        effectiveTransferBufferMinutes: r.effectiveTransferBufferMinutes,
+        explanation: r.explanation,
+        recommendedAction: r.recommendedAction,
+      }));
+
+      if (useAtomicOutbox) {
+        const processedKey = `disruption#${detail.trainId}#${detail.eventId}#${rawJourney.journeyId}`;
+        const outboxId = buildConnectionRiskOutboxId(
+          rawJourney.journeyId,
+          worstConnRisk.connectionId,
+          worstTier,
+          nextAlertEpoch,
+          detail.eventId,
+        );
+        const nowEpoch = Math.floor(Date.now() / 1000);
+
+        const transactItems: NonNullable<
+          ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]
+        > = [
+          {
+            Put: {
+              TableName: deps.processedEventsTable!,
+              Item: {
+                eventKey: processedKey,
+                service: SERVICE,
+                journeyId: rawJourney.journeyId,
+                trainId: detail.trainId,
+                observedAtIso: detail.observedAtIso,
+                expiresAtEpoch: nowEpoch + PROCESSED_EVENT_TTL_SECONDS,
+              },
+              ConditionExpression: "attribute_not_exists(eventKey)",
+            },
+          },
+          {
+            Update: {
+              TableName: deps.journeysTable,
+              Key: {
+                userId: rawJourney.userId,
+                journeyId: rawJourney.journeyId,
+              },
+              UpdateExpression:
+                "SET legs = :legs, connections = :conns, riskTier = :tier, alertEpoch = :epoch, connectionRisks = :risks, updatedAtIso = :updated, lastEvaluatedEventId = :evtId",
+              ExpressionAttributeValues: {
+                ":legs": updatedJourney.legs,
+                ":conns": updatedJourney.connections,
+                ":tier": worstTier,
+                ":epoch": nextAlertEpoch,
+                ":risks": serializedRisks,
+                ":updated": detail.observedAtIso,
+                ":evtId": detail.eventId,
+              },
+            },
+          },
+        ];
+
+        if (shouldEmit) {
+          transactItems.push({
+            Put: {
+              TableName: deps.outboxTable!,
+              Item: {
+                outboxId,
+                status: "PENDING",
+                aggregateType: "CONNECTION_RISK",
+                aggregateId: rawJourney.journeyId,
+                userId: rawJourney.userId,
+                eventId: riskDetail.eventId,
+                source: FOGROUTE_EVENT_SOURCE,
+                detailType: FOGROUTE_EVENT_TYPES.CONNECTION_RISK_UPDATED,
+                detailJson: JSON.stringify(riskDetail),
+                eventBusName: deps.eventBusName,
+                attemptCount: 0,
+                createdAtIso: detail.observedAtIso,
+                updatedAtIso: detail.observedAtIso,
+                expiresAtEpoch: nowEpoch + OUTBOX_TTL_SECONDS,
+              },
+              ConditionExpression: "attribute_not_exists(outboxId)",
+            },
+          });
+        }
+
+        try {
+          await deps.docClient.send(
+            new TransactWriteCommand({ TransactItems: transactItems }),
+          );
+          journeysEvaluated += 1;
+          if (shouldEmit) {
+            outboxQueuedCount += 1;
+          }
+        } catch (err) {
+          const errName = (err as { name?: string }).name;
+          if (errName === "TransactionCanceledException") {
+            duplicatesSkipped += 1;
+            logStructured("INFO", SERVICE, "Duplicate disruption skipped atomically", {
+              journeyId: rawJourney.journeyId,
+              eventId: detail.eventId,
+            });
+            continue;
+          }
+          throw err;
+        }
+      } else {
+        await deps.docClient.send(
+          new UpdateCommand({
+            TableName: deps.journeysTable,
+            Key: {
+              userId: rawJourney.userId,
+              journeyId: rawJourney.journeyId,
+            },
+            UpdateExpression:
+              "SET legs = :legs, connections = :conns, riskTier = :tier, alertEpoch = :epoch, connectionRisks = :risks, updatedAtIso = :updated, lastEvaluatedEventId = :evtId",
+            ExpressionAttributeValues: {
+              ":legs": updatedJourney.legs,
+              ":conns": updatedJourney.connections,
+              ":tier": worstTier,
+              ":epoch": nextAlertEpoch,
+              ":risks": serializedRisks,
+              ":updated": detail.observedAtIso,
+              ":evtId": detail.eventId,
+            },
+          }),
+        );
+        journeysEvaluated += 1;
+
+        if (shouldEmit) {
+          directRiskEvents.push({
+            Source: FOGROUTE_EVENT_SOURCE,
+            DetailType: FOGROUTE_EVENT_TYPES.CONNECTION_RISK_UPDATED,
+            EventBusName: deps.eventBusName,
+            Detail: JSON.stringify(riskDetail),
+          });
+        }
+      }
     }
 
     let totalFailedEntries = 0;
-    for (let i = 0; i < riskEvents.length; i += 10) {
+    for (let i = 0; i < directRiskEvents.length; i += 10) {
       const putRes = await deps.eventBridgeClient.send(
-        new PutEventsCommand({ Entries: riskEvents.slice(i, i + 10) }),
+        new PutEventsCommand({ Entries: directRiskEvents.slice(i, i + 10) }),
       );
       const failed = putRes.FailedEntryCount ?? 0;
       if (failed > 0) {
@@ -341,17 +565,23 @@ export function createDisruptionProcessorHandler(
       );
     }
 
+    const riskEventsEmitted = useAtomicOutbox
+      ? outboxQueuedCount
+      : directRiskEvents.length;
+
     logStructured("INFO", SERVICE, "Processed corridor disruption", {
       corridorId: detail.corridorId,
       journeysScanned: corridorJourneys.length,
       journeysEvaluated,
-      riskEventsEmitted: riskEvents.length,
+      riskEventsEmitted,
+      duplicatesSkipped,
     });
 
     return {
       journeysScanned: corridorJourneys.length,
       journeysEvaluated,
-      riskEventsEmitted: riskEvents.length,
+      riskEventsEmitted,
+      duplicatesSkipped,
     };
   };
 }

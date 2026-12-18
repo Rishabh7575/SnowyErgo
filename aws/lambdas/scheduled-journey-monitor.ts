@@ -15,11 +15,13 @@ import {
   type TrainDisruptionDetectedDetail,
 } from "../../src/lib/aws/events";
 import { SeededWinterRailProvider } from "../../src/lib/providers";
-import { logStructured } from "../shared/logger";
+import { logStructured, sanitizeErrorMessage } from "../shared/logger";
+import { sweepStalePendingOutboxEvents } from "./outbox-publisher";
 
 const SERVICE = "ScheduledJourneyMonitor";
 const DISRUPTION_THRESHOLD_MINS = 25;
 const TELEMETRY_TTL_SECONDS = 7 * 24 * 60 * 60;
+const PROCESSED_EVENT_TTL_SECONDS = 14 * 24 * 60 * 60;
 
 export interface MonitorDeps {
   docClient: Pick<DynamoDBDocumentClient, "send">;
@@ -27,6 +29,8 @@ export interface MonitorDeps {
   journeysTable: string;
   telemetryTable: string;
   eventBusName: string;
+  outboxTable?: string;
+  processedEventsTable?: string;
   provider: SeededWinterRailProvider;
 }
 
@@ -41,6 +45,9 @@ function getDefaultDeps(): MonitorDeps {
     journeysTable: process.env.JOURNEYS_TABLE ?? "FogRouteJourneys",
     telemetryTable: process.env.TELEMETRY_TABLE ?? "FogRouteTelemetry",
     eventBusName: process.env.EVENT_BUS_NAME ?? "FogRouteEventBus",
+    outboxTable: process.env.OUTBOX_TABLE ?? "FogRouteOutbox",
+    processedEventsTable:
+      process.env.PROCESSED_EVENTS_TABLE ?? "FogRouteProcessedEvents",
     provider: new SeededWinterRailProvider(),
   };
 }
@@ -72,6 +79,35 @@ async function countActiveJourneysPaginated(
   return count;
 }
 
+async function claimMonitorDisruptionEvent(
+  docClient: Pick<DynamoDBDocumentClient, "send">,
+  processedEventsTable: string,
+  eventKey: string,
+  nowIso: string,
+): Promise<boolean> {
+  try {
+    await docClient.send(
+      new PutCommand({
+        TableName: processedEventsTable,
+        Item: {
+          eventKey,
+          service: SERVICE,
+          processedAtIso: nowIso,
+          expiresAtEpoch:
+            Math.floor(Date.now() / 1000) + PROCESSED_EVENT_TTL_SECONDS,
+        },
+        ConditionExpression: "attribute_not_exists(eventKey)",
+      }),
+    );
+    return true;
+  } catch (err) {
+    if ((err as { name?: string }).name === "ConditionalCheckFailedException") {
+      return false;
+    }
+    throw err;
+  }
+}
+
 export function createScheduledMonitorHandler(deps: MonitorDeps) {
   return async function scheduledJourneyMonitor(
     event: ScheduledEvent,
@@ -79,6 +115,7 @@ export function createScheduledMonitorHandler(deps: MonitorDeps) {
     activeJourneysCount: number;
     telemetryWritten: number;
     disruptionsPublished: number;
+    staleOutboxRecovered: number;
   }> {
     const observedAt = event.time || new Date().toISOString();
     const expiresAtEpoch =
@@ -88,6 +125,24 @@ export function createScheduledMonitorHandler(deps: MonitorDeps) {
       eventId: event.id,
       observedAt,
     });
+
+    let staleOutboxRecovered = 0;
+    if (deps.outboxTable) {
+      try {
+        const sweepRes = await sweepStalePendingOutboxEvents({
+          docClient: deps.docClient,
+          eventBridgeClient: deps.eventBridgeClient,
+          outboxTable: deps.outboxTable,
+          journeysTable: deps.journeysTable,
+          eventBusName: deps.eventBusName,
+        });
+        staleOutboxRecovered = sweepRes.published;
+      } catch (err) {
+        logStructured("WARN", SERVICE, "Stale outbox recovery sweep failed", {
+          error: sanitizeErrorMessage(err),
+        });
+      }
+    }
 
     const activeJourneysCount = await countActiveJourneysPaginated(
       deps.docClient,
@@ -148,6 +203,22 @@ export function createScheduledMonitorHandler(deps: MonitorDeps) {
       }
 
       if (train.status.delayMinutes >= DISRUPTION_THRESHOLD_MINS) {
+        if (deps.processedEventsTable) {
+          const claimed = await claimMonitorDisruptionEvent(
+            deps.docClient,
+            deps.processedEventsTable,
+            `monitor#${event.id}#${train.trainId}`,
+            observedAt,
+          );
+          if (!claimed) {
+            logStructured("INFO", SERVICE, "Duplicate scheduled disruption skipped", {
+              eventId: event.id,
+              trainId: train.trainId,
+            });
+            continue;
+          }
+        }
+
         const detail: TrainDisruptionDetectedDetail = {
           eventId: `${event.id}-${train.trainId}`,
           trainId: train.trainId,
@@ -195,12 +266,14 @@ export function createScheduledMonitorHandler(deps: MonitorDeps) {
       activeJourneysCount,
       telemetryWritten,
       disruptionsPublished: disruptionEntries.length,
+      staleOutboxRecovered,
     });
 
     return {
       activeJourneysCount,
       telemetryWritten,
       disruptionsPublished: disruptionEntries.length,
+      staleOutboxRecovered,
     };
   };
 }

@@ -1,16 +1,21 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import {
-  markJourneyTrackingPublished,
-  putJourneyPendingIdempotent,
+  createJourneyWithOutboxAtomic,
   type DynamoDeps,
   type PersistedJourneyRecord,
+  type PersistedOutboxRecord,
 } from "@/lib/aws/dynamodb";
 import {
-  publishJourneyTrackedEvent,
-  type PublishEventDeps,
-} from "@/lib/aws/eventbridge";
+  buildJourneyTrackedOutboxId,
+  FOGROUTE_EVENT_SOURCE,
+  FOGROUTE_EVENT_TYPES,
+  type JourneyTrackedDetail,
+} from "@/lib/aws/events";
+import type { PublishEventDeps } from "@/lib/aws/eventbridge";
 import type { Connection, JourneyLeg } from "@/lib/types";
+
+const OUTBOX_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 export interface TrackJourneyCommand {
   userId: string;
@@ -28,6 +33,7 @@ export interface TrackJourneyCommand {
 export interface TrackJourneyResult {
   created: boolean;
   journey: PersistedJourneyRecord;
+  outbox: PersistedOutboxRecord;
   eventId: string;
 }
 
@@ -59,10 +65,10 @@ export function deriveDeterministicJourneyId(
 }
 
 /**
- * Persists a journey to FogRouteJourneys and emits JourneyTracked to
- * FogRouteEventBus. Uses an explicit PENDING -> PUBLISHED outbox flag so
- * EventBridge failures throw (never falsely succeeding) and retries on the
- * same idempotency key resume publishing without leaving orphaned journeys.
+ * Atomically persists both the journey record in FogRouteJourneys and the
+ * pending JourneyTracked domain event in FogRouteOutbox via DynamoDB
+ * TransactWriteItems. EventBridge delivery is guaranteed asynchronously via
+ * DynamoDB Streams -> OutboxPublisher Lambda + stale-pending sweep recovery.
  */
 export async function trackJourneyInAws(
   command: TrackJourneyCommand,
@@ -70,6 +76,8 @@ export async function trackJourneyInAws(
 ): Promise<TrackJourneyResult> {
   const nowIso = new Date().toISOString();
   const journeyId = deriveDeterministicJourneyId(command.userId, command);
+  const eventId = `evt-${journeyId}`;
+  const outboxId = buildJourneyTrackedOutboxId(journeyId);
 
   const candidateRecord: PersistedJourneyRecord = {
     journeyId,
@@ -100,48 +108,44 @@ export async function trackJourneyInAws(
     },
   };
 
-  const { created, record } = await putJourneyPendingIdempotent(
+  const detail: JourneyTrackedDetail = {
+    eventId,
+    journeyId,
+    userId: command.userId,
+    corridorId: command.corridorId,
+    originCode: command.originCode,
+    destinationCode: command.destinationCode,
+    trainIds: command.legs.map((l) => l.trainId),
+    trackedAtIso: nowIso,
+  };
+
+  const outboxRecord: PersistedOutboxRecord = {
+    outboxId,
+    status: "PENDING",
+    aggregateType: "JOURNEY",
+    aggregateId: journeyId,
+    userId: command.userId,
+    eventId,
+    source: deps.eventBridge?.source ?? FOGROUTE_EVENT_SOURCE,
+    detailType: FOGROUTE_EVENT_TYPES.JOURNEY_TRACKED,
+    detailJson: JSON.stringify(detail),
+    eventBusName: deps.eventBridge?.busName ?? "FogRouteEventBus",
+    attemptCount: 0,
+    createdAtIso: nowIso,
+    updatedAtIso: nowIso,
+    expiresAtEpoch: Math.floor(Date.now() / 1000) + OUTBOX_TTL_SECONDS,
+  };
+
+  const { created, record, outbox } = await createJourneyWithOutboxAtomic(
     candidateRecord,
-    deps,
-  );
-
-  // Idempotent replay after full completion: return existing record without re-publishing
-  if (!created && record.trackingPublished && record.trackingEventId) {
-    return {
-      created: false,
-      journey: record,
-      eventId: record.trackingEventId,
-    };
-  }
-
-  // Publish JourneyTracked (either fresh creation or recovery retry from PENDING)
-  const { eventId } = await publishJourneyTrackedEvent(
-    {
-      eventId: `evt-${journeyId}`,
-      journeyId: record.journeyId,
-      userId: record.userId,
-      corridorId: record.corridorId,
-      originCode: record.originCode,
-      destinationCode: record.destinationCode,
-      trainIds: record.legs.map((l) => l.trainId),
-      trackedAtIso: nowIso,
-    },
-    deps.eventBridge,
-  );
-
-  const publishedRecord = await markJourneyTrackingPublished(
-    {
-      userId: record.userId,
-      journeyId: record.journeyId,
-      eventId,
-      publishedAtIso: nowIso,
-    },
+    outboxRecord,
     deps,
   );
 
   return {
     created,
-    journey: publishedRecord,
-    eventId,
+    journey: record,
+    outbox,
+    eventId: outbox.eventId,
   };
 }
