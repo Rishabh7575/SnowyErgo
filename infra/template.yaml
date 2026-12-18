@@ -10,20 +10,51 @@ Parameters:
     Type: String
     Default: ""
     Description: >
-      Optional email address for FogRoute SNS critical connection alerts.
+      Optional email address for FogRoute SNS user connection alerts.
       Leave empty to skip creating an email subscription. If provided, the
       recipient must confirm the subscription email from AWS SNS.
+  OperationalAlertEmail:
+    Type: String
+    Default: ""
+    Description: >
+      Optional email address for operational CloudWatch alarms (DLQ messages,
+      Lambda errors, throttles, sustained duration). Strictly separate from
+      NotificationEmail user journey alerts.
+  AmplifyAppName:
+    Type: String
+    Default: ""
+    Description: >
+      AWS Amplify Gen 3 application name (e.g., fogroute). Leave empty during
+      initial backend-only SAM deployment; set it in a subsequent sam deploy to
+      provision the scoped AmplifyGen3ExecutionRole.
   MonitoringScheduleExpression:
     Type: String
     Default: "rate(15 minutes)"
     Description: >
       EventBridge schedule expression for periodic corridor monitoring.
+  ScheduledMonitorReservedConcurrency:
+    Type: Number
+    Default: 2
+    MinValue: 1
+    Description: >
+      Reserved concurrency cap for ScheduledJourneyMonitor (MinValue: 1
+      prevents accidentally disabling the scheduled monitoring workflow).
+  DisruptionProcessorReservedConcurrency:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    Description: Reserved concurrency cap for DisruptionProcessor.
+  RiskEvaluatorReservedConcurrency:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    Description: Reserved concurrency cap for ConnectionRiskEvaluator.
   CognitoCallbackUrls:
     Type: CommaDelimitedList
     Default: "http://localhost:3000/api/auth/callback"
     Description: >
       Comma-separated OAuth 2.0 callback URLs allowed for Amazon Cognito Hosted UI
-      (add your Amplify SSR URL such as https://main.<appId>.amplifyapp.com/api/auth/callback).
+      (add your Amplify Gen 3 SSR URL such as https://main.<appId>.amplifyapp.com/api/auth/callback).
   CognitoLogoutUrls:
     Type: CommaDelimitedList
     Default: "http://localhost:3000/"
@@ -38,6 +69,8 @@ Parameters:
 
 Conditions:
   HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, ""]]
+  HasOperationalAlertEmail: !Not [!Equals [!Ref OperationalAlertEmail, ""]]
+  HasAmplifyAppName: !Not [!Equals [!Ref AmplifyAppName, ""]]
   HasCognitoDomainPrefix: !Not [!Equals [!Ref CognitoDomainPrefix, ""]]
 
 Globals:
@@ -57,9 +90,14 @@ Resources:
   # ============================================================================
   FogRouteJourneysTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: FogRouteJourneys
       BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
       SSESpecification:
         SSEEnabled: true
       AttributeDefinitions:
@@ -98,9 +136,15 @@ Resources:
 
   FogRouteTelemetryTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: FogRouteTelemetry
       BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      # Ephemeral 7-day snapshots regenerated every 15 minutes; PITR intentionally omitted to avoid continuous backup cost on transient data
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
       SSESpecification:
         SSEEnabled: true
       TimeToLiveSpecification:
@@ -119,9 +163,14 @@ Resources:
 
   FogRouteNotificationsTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: FogRouteNotifications
       BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
       SSESpecification:
         SSEEnabled: true
       TimeToLiveSpecification:
@@ -166,6 +215,37 @@ Resources:
       Protocol: email
       Endpoint: !Ref NotificationEmail
 
+  FogRouteOpsAlarmsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${AWS::StackName}-OpsAlarms"
+      DisplayName: FogRoute Operational Alarms
+
+  FogRouteOpsAlarmsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref FogRouteOpsAlarmsTopic
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref FogRouteOpsAlarmsTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  FogRouteOpsAlarmsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasOperationalAlertEmail
+    Properties:
+      TopicArn: !Ref FogRouteOpsAlarmsTopic
+      Protocol: email
+      Endpoint: !Ref OperationalAlertEmail
+
   # ============================================================================
   # 3. Amazon EventBridge Custom Event Bus
   # ============================================================================
@@ -198,8 +278,12 @@ Resources:
             Action: sqs:SendMessage
             Resource: !GetAtt EventBridgeDeliveryDLQ.Arn
             Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
               ArnLike:
-                aws:SourceArn: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/*"
+                aws:SourceArn:
+                  - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${FogRouteEventBus.Name}/*"
+                  - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${AWS::StackName}-ScheduledMonitoring"
 
   LambdaAsyncFailureDLQ:
     Type: AWS::SQS::Queue
@@ -351,19 +435,25 @@ Resources:
                   - sqs:SendMessage
                 Resource: !GetAtt LambdaAsyncFailureDLQ.Arn
 
-  AmplifySSRComputeRole:
+  AmplifyGen3ExecutionRole:
     Type: AWS::IAM::Role
+    Condition: HasAmplifyAppName
     Properties:
-      RoleName: !Sub "${AWS::StackName}-AmplifySSRComputeRole"
+      RoleName: !Sub "${AWS::StackName}-AmplifyGen3ExecutionRole"
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
           - Effect: Allow
             Principal:
-              Service: amplify.amazonaws.com
+              Service: amplifygen3.amazonaws.com
             Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:amplifygen3:${AWS::Region}:${AWS::AccountId}:app/${AmplifyAppName}/environment/*"
       Policies:
-        - PolicyName: FogRouteAmplifySSRLeastPrivilege
+        - PolicyName: FogRouteAmplifyGen3LeastPrivilege
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
@@ -373,12 +463,13 @@ Resources:
                   - dynamodb:PutItem
                   - dynamodb:UpdateItem
                   - dynamodb:Query
+                Resource: !GetAtt FogRouteJourneysTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:Query
                 Resource:
-                  - !GetAtt FogRouteJourneysTable.Arn
-                  - !Sub "${FogRouteJourneysTable.Arn}/index/*"
-                  - !GetAtt FogRouteTelemetryTable.Arn
                   - !GetAtt FogRouteNotificationsTable.Arn
-                  - !Sub "${FogRouteNotificationsTable.Arn}/index/*"
+                  - !Sub "${FogRouteNotificationsTable.Arn}/index/ByCreatedAt"
               - Effect: Allow
                 Action:
                   - events:PutEvents
@@ -386,9 +477,12 @@ Resources:
               - Effect: Allow
                 Action:
                   - logs:CreateLogGroup
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplifygen3/${AmplifyAppName}*"
+              - Effect: Allow
+                Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplify/*:*"
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplifygen3/${AmplifyAppName}*:log-stream:*"
 
   # ============================================================================
   # 6. AWS Lambda Functions (TypeScript compiled via SAM esbuild)
@@ -408,6 +502,7 @@ Resources:
       CodeUri: ../
       Handler: scheduled-journey-monitor.handler
       Role: !GetAtt ScheduledJourneyMonitorRole.Arn
+      ReservedConcurrentExecutions: !Ref ScheduledMonitorReservedConcurrency
       LoggingConfig:
         LogGroup: !Ref ScheduledJourneyMonitorLogGroup
       EventInvokeConfig:
@@ -438,6 +533,7 @@ Resources:
       CodeUri: ../
       Handler: disruption-processor.handler
       Role: !GetAtt DisruptionProcessorRole.Arn
+      ReservedConcurrentExecutions: !Ref DisruptionProcessorReservedConcurrency
       LoggingConfig:
         LogGroup: !Ref DisruptionProcessorLogGroup
       EventInvokeConfig:
@@ -468,6 +564,7 @@ Resources:
       CodeUri: ../
       Handler: connection-risk-evaluator.handler
       Role: !GetAtt ConnectionRiskEvaluatorRole.Arn
+      ReservedConcurrentExecutions: !Ref RiskEvaluatorReservedConcurrency
       LoggingConfig:
         LogGroup: !Ref ConnectionRiskEvaluatorLogGroup
       EventInvokeConfig:
@@ -665,6 +762,223 @@ Resources:
         - !Ref CognitoDomainPrefix
         - !Sub "fogroute-${AWS::AccountId}"
 
+  # ============================================================================
+  # 8. CloudWatch Operational Alarms (Routed Strictly to FogRouteOpsAlarmsTopic)
+  # ============================================================================
+  EventBridgeDeliveryDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-EventBridgeDeliveryDLQ-Messages"
+      AlarmDescription: Alerts when EventBridge fails to deliver events to Lambda targets.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt EventBridgeDeliveryDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  LambdaAsyncFailureDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-LambdaAsyncFailureDLQ-Messages"
+      AlarmDescription: Alerts when asynchronous Lambda invocations exhaust retries and reach the failure DLQ.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt LambdaAsyncFailureDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  ScheduledJourneyMonitorErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-ScheduledJourneyMonitor-Errors"
+      AlarmDescription: Alerts on errors in ScheduledJourneyMonitor Lambda.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ScheduledJourneyMonitorFunction
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  DisruptionProcessorErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-DisruptionProcessor-Errors"
+      AlarmDescription: Alerts when DisruptionProcessor experiences repeated invocation errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DisruptionProcessorFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 2
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  ConnectionRiskEvaluatorErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-ConnectionRiskEvaluator-Errors"
+      AlarmDescription: Alerts when ConnectionRiskEvaluator experiences repeated invocation errors.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ConnectionRiskEvaluatorFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 2
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  ScheduledJourneyMonitorThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-ScheduledJourneyMonitor-Throttles"
+      AlarmDescription: Alerts when ScheduledJourneyMonitor invocations are throttled.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ScheduledJourneyMonitorFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  DisruptionProcessorThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-DisruptionProcessor-Throttles"
+      AlarmDescription: Alerts when DisruptionProcessor invocations are throttled against reserved concurrency.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DisruptionProcessorFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  ConnectionRiskEvaluatorThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-ConnectionRiskEvaluator-Throttles"
+      AlarmDescription: Alerts when ConnectionRiskEvaluator invocations are throttled against reserved concurrency.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ConnectionRiskEvaluatorFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  ScheduledJourneyMonitorDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-ScheduledJourneyMonitor-Duration"
+      AlarmDescription: Alerts on sustained average duration >= 24s (80% of 30s timeout).
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ScheduledJourneyMonitorFunction
+      Statistic: Average
+      Period: 900
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 24000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  DisruptionProcessorDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-DisruptionProcessor-Duration"
+      AlarmDescription: Alerts on sustained average duration >= 24s (80% of 30s timeout).
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DisruptionProcessorFunction
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 24000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
+  ConnectionRiskEvaluatorDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-ConnectionRiskEvaluator-Duration"
+      AlarmDescription: Alerts on sustained average duration >= 24s (80% of 30s timeout).
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ConnectionRiskEvaluatorFunction
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 24000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref FogRouteOpsAlarmsTopic
+
 Outputs:
   DeployedRegion:
     Description: AWS region where this stack is deployed
@@ -681,9 +995,13 @@ Outputs:
     Value: !GetAtt FogRouteEventBus.Arn
   AlertsTopicArn:
     Value: !Ref FogRouteAlertsTopic
-  AmplifySSRComputeRoleArn:
-    Description: Attach this IAM role ARN to AWS Amplify Hosting SSR Compute settings
-    Value: !GetAtt AmplifySSRComputeRole.Arn
+  OpsAlarmsTopicArn:
+    Description: Operational CloudWatch alarms SNS topic (separate from user alerts)
+    Value: !Ref FogRouteOpsAlarmsTopic
+  AmplifyGen3ExecutionRoleArn:
+    Condition: HasAmplifyAppName
+    Description: Attach this scoped IAM role ARN to AWS Amplify Gen 3 environment permissions
+    Value: !GetAtt AmplifyGen3ExecutionRole.Arn
   EventBridgeDeliveryDLQUrl:
     Value: !Ref EventBridgeDeliveryDLQ
   LambdaAsyncFailureDLQUrl:

@@ -9,15 +9,16 @@ describe("SAM Template Regression Checks (infra/template.yaml)", () => {
   );
   const template = fs.readFileSync(templatePath, "utf8");
 
-  it("defines ByCreatedAt LSI on FogRouteNotificationsTable and indexes in AmplifySSRComputeRole", () => {
+  it("defines ByCreatedAt LSI on FogRouteNotificationsTable with exact index ARN scoping", () => {
     expect(template).toContain("IndexName: ByCreatedAt");
     expect(template).toContain("AttributeName: createdAtIso");
     expect(template).toContain(
-      '${FogRouteNotificationsTable.Arn}/index/*',
+      "${FogRouteNotificationsTable.Arn}/index/ByCreatedAt",
     );
+    expect(template).not.toContain("/index/*");
   });
 
-  it("defines separate SQS DLQs and retry policies for EventBridge delivery and Lambda execution failures", () => {
+  it("defines separate SQS DLQs, retry policies, and scoped EventBridge DLQ source conditions", () => {
     expect(template).toContain("EventBridgeDeliveryDLQ:");
     expect(template).toContain("EventBridgeDeliveryDLQPolicy:");
     expect(template).toContain("LambdaAsyncFailureDLQ:");
@@ -25,6 +26,50 @@ describe("SAM Template Regression Checks (infra/template.yaml)", () => {
     expect(template).toContain("EventInvokeConfig:");
     expect(template).toContain("MaximumRetryAttempts: 2");
     expect(template).toContain("sqs:SendMessage");
+  });
+
+  it("configures conditional AmplifyGen3ExecutionRole with amplifygen3 trust, SourceAccount, and ArnLike pattern", () => {
+    expect(template).toContain("AmplifyAppName:");
+    expect(template).toContain("HasAmplifyAppName:");
+    expect(template).toContain("AmplifyGen3ExecutionRole:");
+    expect(template).toContain("Condition: HasAmplifyAppName");
+    expect(template).toContain("Service: amplifygen3.amazonaws.com");
+    expect(template).toContain("aws:SourceAccount: !Ref AWS::AccountId");
+    expect(template).toContain("ArnLike:");
+    expect(template).toContain(
+      "arn:${AWS::Partition}:amplifygen3:${AWS::Region}:${AWS::AccountId}:app/${AmplifyAppName}/environment/*",
+    );
+    expect(template).not.toContain("AmplifySSRComputeRole:");
+    expect(template).not.toContain("Service: amplify.amazonaws.com");
+    expect(template).not.toContain("PowerUserAccess");
+    expect(template).not.toContain("AdministratorAccess");
+  });
+
+  it("enables DynamoDB PITR, deletion protection, and Retain policies appropriately across tables", () => {
+    expect(template).toContain("DeletionPolicy: Retain");
+    expect(template).toContain("UpdateReplacePolicy: Retain");
+    expect(template).toContain("DeletionProtectionEnabled: true");
+    expect(template).toContain("PointInTimeRecoveryEnabled: true");
+    expect(template).toContain("PointInTimeRecoveryEnabled: false");
+  });
+
+  it("defines separate operational SNS alarms topic, DLQ/Lambda alarms, and guarded reserved concurrency", () => {
+    expect(template).toContain("FogRouteOpsAlarmsTopic:");
+    expect(template).toContain("OperationalAlertEmail:");
+    expect(template).toContain("EventBridgeDeliveryDLQAlarm:");
+    expect(template).toContain("LambdaAsyncFailureDLQAlarm:");
+    expect(template).toContain("ScheduledJourneyMonitorErrorsAlarm:");
+    expect(template).toContain("DisruptionProcessorErrorsAlarm:");
+    expect(template).toContain("ConnectionRiskEvaluatorErrorsAlarm:");
+    expect(template).toContain("ScheduledJourneyMonitorThrottlesAlarm:");
+    expect(template).toContain("DisruptionProcessorThrottlesAlarm:");
+    expect(template).toContain("ConnectionRiskEvaluatorThrottlesAlarm:");
+    expect(template).toContain("ScheduledJourneyMonitorDurationAlarm:");
+    expect(template).toContain("DisruptionProcessorDurationAlarm:");
+    expect(template).toContain("ConnectionRiskEvaluatorDurationAlarm:");
+    expect(template).toContain("ReservedConcurrentExecutions:");
+    expect(template).toContain("ScheduledMonitorReservedConcurrency:");
+    expect(template).toContain("MinValue: 1");
   });
 
   it("defines public PKCE Amazon Cognito UserPool, App Client (no secret), and Domain", () => {

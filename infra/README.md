@@ -36,18 +36,16 @@ EventBridge Schedule (rate(15 minutes))
 
 | Service | Resource | Key Schema / Configuration |
 | :--- | :--- | :--- |
-| **DynamoDB** | `FogRouteJourneys` | `PK: userId`, `SK: journeyId`; GSIs `ByStatus`, `ByCorridorStatus`; On-Demand (`PAY_PER_REQUEST`); SSE enabled |
-| **DynamoDB** | `FogRouteTelemetry` | `PK: trainId`, `SK: observedAt`; On-Demand; SSE enabled; 7-day TTL (`expiresAtEpoch`) |
-| **DynamoDB** | `FogRouteNotifications` | `PK: userId`, `SK: notificationId`; LSI `ByCreatedAt` (`createdAtIso`); On-Demand; SSE enabled; 30-day TTL (`expiresAtEpoch`) |
+| **DynamoDB** | `FogRouteJourneys` | `PK: userId`, `SK: journeyId`; GSIs `ByStatus`, `ByCorridorStatus`; On-Demand; SSE; **PITR + DeletionProtection + Retain** |
+| **DynamoDB** | `FogRouteTelemetry` | `PK: trainId`, `SK: observedAt`; On-Demand; SSE; **7-day TTL (`expiresAtEpoch`) + DeletionProtection + Retain (PITR disabled: ephemeral snapshots)** |
+| **DynamoDB** | `FogRouteNotifications` | `PK: userId`, `SK: notificationId`; LSI `ByCreatedAt` (`createdAtIso`); On-Demand; SSE; **30-day TTL + PITR + DeletionProtection + Retain** |
 | **SQS** | `EventBridgeDeliveryDLQ`, `LambdaAsyncFailureDLQ` | 14-day retention (`1209600s`), SSE-SQS encrypted dead-letter queues for delivery vs execution failures |
 | **EventBridge** | `FogRouteEventBus` | Custom bus + rules for `JourneyTracked`, `TrainDisruptionDetected`, `ConnectionRiskUpdated`, plus `ScheduledMonitoringRule` |
-| **Lambda** | `ScheduledJourneyMonitor` | Node.js 22 (`esbuild`), 256 MB, 30s timeout |
-| **Lambda** | `DisruptionProcessor` | Node.js 22 (`esbuild`), 256 MB, 30s timeout |
-| **Lambda** | `ConnectionRiskEvaluator` | Node.js 22 (`esbuild`), 256 MB, 30s timeout |
-| **SNS** | `FogRouteAlertsTopic` | Optional email subscription via `NotificationEmail` parameter |
-| **CloudWatch** | 3 Log Groups | 7-day retention (`/aws/lambda/<stack>-*`) |
+| **Lambda** | `ScheduledJourneyMonitor`, `DisruptionProcessor`, `ConnectionRiskEvaluator` | Node.js 22 (`esbuild`), 256 MB, 30s timeout, guarded `ReservedConcurrentExecutions` (`2`/`5`/`5`, `MinValue: 1`) |
+| **SNS** | `FogRouteAlertsTopic`, `FogRouteOpsAlarmsTopic` | Strictly separated user journey alerts (`NotificationEmail`) vs operational CloudWatch alarms (`OperationalAlertEmail`) |
+| **CloudWatch** | 3 Log Groups + 11 Operational Alarms | 7-day log retention; DLQ, Error, Throttle & sustained Duration (>=24s) alarms with `TreatMissingData: notBreaching` |
 | **Cognito** | `FogRouteUserPool`, `FogRouteUserPoolClient`, `FogRouteUserPoolDomain` | Email login & verification, public OAuth 2.0 Code + PKCE client (`GenerateSecret: false`), Hosted UI domain |
-| **IAM** | 3 Lambda Roles + `AmplifySSRComputeRole` | Least-privilege policies scoped to exact table, bus, topic, and log group ARNs |
+| **IAM** | 3 Lambda Roles + conditional `AmplifyGen3ExecutionRole` | `AmplifyGen3ExecutionRole` (`Condition: HasAmplifyAppName`) trusts `amplifygen3.amazonaws.com` with `SourceAccount` + `ArnLike` |
 
 ---
 
@@ -121,12 +119,28 @@ Once AWS Amplify creates your app URL (for example `https://main.<appId>.amplify
 
 ---
 
-## 7. AWS Amplify Gen 3 Hosting Setup & Compatibility Notes
+## 7. AWS Amplify Gen 3 Hosting, Execution Role & Stack Update Sequence
 
-- **Gen 3 Configuration (`amplify.jsonc`):** FogRoute uses `amplify.jsonc` with pinned `@aws-amplifygen3/adapter-nextjs@1.1.0` (`npx @aws-amplifygen3/adapter-nextjs build`), outputting `.amplify/` (`deployment-manifest.json`, `static/`, `compute/default/`) targeting the **`NodeJs-24.x`** runtime.
-- **Legacy Config (`amplify.yml`):** `amplify.yml` (Node 22, `.next` artifact) is retained solely for legacy traditional Amplify Hosting compatibility and is superseded by `amplify.jsonc` on Amplify Gen 3.
-- **Next.js 16.5.3 Native Adapter:** `@aws-amplifygen3/adapter-nextjs@1.1.0` natively hooks Next.js 16.2+ via `NEXT_ADAPTER_PATH` (`cacheComponents: true` and `partialPrefetching: true` compiled cleanly with zero Edge runtime routes).
-- **Gen 3 IAM Access & Blocker Note:** Do not assume traditional `AmplifySSRComputeRole` automatically applies. In Gen 3, explicitly attach an IAM execution role per environment (`aws amplifygen3 env edit --env production --role-arn <AmplifySSRComputeRoleArn>`) and verify whether the environment's service principal requires `amplify.amazonaws.com` or `amplifygen3.amazonaws.com`. If custom IAM role attachment for DynamoDB/EventBridge is blocked in a Gen 3 account/region, place an Amazon API Gateway HTTP API + Cognito JWT authorizer in front of Lambda functions so SSR routes forward verified user tokens over HTTPS without direct AWS SDK IAM credentials in the SSR compute container.
+- **Gen 3 Configuration (`amplify.jsonc`):** FogRoute uses `amplify.jsonc` with pinned `@aws-amplifygen3/adapter-nextjs@1.1.0` (`npx @aws-amplifygen3/adapter-nextjs build`), outputting `.amplify/` (`deployment-manifest.json`, `static/`, `compute/default/`) targeting **`NodeJs-24.x`**. (`amplify.yml` is retained only for legacy traditional Amplify Hosting fallback.)
+- **Conditional Execution Role & Two-Step Provisioning Sequence:**
+  1. **Initial backend deployment (no Amplify app yet):** Leave `AmplifyAppName=""` empty during the first `sam deploy`. The DynamoDB tables, Cognito User Pool, EventBridge bus, Lambda functions, SNS topics, and CloudWatch alarms deploy cleanly without needing the Amplify app yet.
+  2. **Create your Amplify Gen 3 app** (note its exact `<AmplifyAppName>` and environment, e.g., `production`).
+  3. **Update the SAM stack to provision `AmplifyGen3ExecutionRole`:**
+     ```powershell
+     sam deploy --template-file infra/template.yaml --parameter-overrides AmplifyAppName=<AmplifyAppName>
+     ```
+     This creates `AmplifyGen3ExecutionRole` trusting `amplifygen3.amazonaws.com` restricted with `aws:SourceAccount` and `ArnLike` on `arn:${AWS::Partition}:amplifygen3:${AWS::Region}:${AWS::AccountId}:app/${AmplifyAppName}/environment/*`, granting least-privilege permissions only to `FogRouteJourneys`, `FogRouteNotifications` (`ByCreatedAt`), `FogRouteEventBus`, and `/aws/amplifygen3/${AmplifyAppName}*` logs.
+  4. **Attach the role & enable `full` permission mode manually (when ready to deploy):**
+     ```powershell
+     aws amplifygen3 env edit --app <AmplifyAppName> --env production --role-arn <AmplifyGen3ExecutionRoleArn>
+     aws amplifygen3 update --app <AmplifyAppName> --env production --role-permissions-mode full
+     ```
+     *Why `full` mode?* Gen 3 defaults to `scoped` mode, which injects a session policy that strips direct DynamoDB and EventBridge SDK calls. Switching to `full` mode lets the runtime use the **least-privilege** `AmplifyGen3ExecutionRole` policy directly without granting `PowerUserAccess` or `AdministratorAccess`.
+
+### Data Protection Strategy
+- **Durable tables (`FogRouteJourneys`, `FogRouteNotifications`):** Enable `PointInTimeRecoveryEnabled: true`, `DeletionProtectionEnabled: true`, `DeletionPolicy: Retain`, and `UpdateReplacePolicy: Retain` so accidental stack deletion or corruption never wipes passenger journeys or notification records.
+- **Transient telemetry table (`FogRouteTelemetry`):** Preserves `DeletionProtectionEnabled: true`, `DeletionPolicy: Retain`, and `UpdateReplacePolicy: Retain`, with 7-day TTL (`expiresAtEpoch`) and `PointInTimeRecoveryEnabled: false` because telemetry snapshots are short-lived and re-ingested every 15 minutes (eliminating continuous PITR storage costs on ephemeral data).
+- **Safe Stack Deletion Note:** Because all 3 tables carry `DeletionProtectionEnabled: true` and `DeletionPolicy: Retain`, running `sam delete` leaves the DynamoDB tables protected and retained in your account until you manually disable deletion protection and remove them.
 
 ---
 

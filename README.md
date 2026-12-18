@@ -76,13 +76,22 @@ FogRoute targets **AWS Amplify Gen 3** for Next.js 16.5.3 SSR hosting while keep
 
 ### Gen 3 Deployment Prerequisites
 
-1. **Deploy the AWS SAM backend independently:**
+1. **Deploy the AWS SAM backend independently (Step 1 — before creating the Amplify Gen 3 app):**
    ```powershell
    sam build --template-file infra/template.yaml
    sam deploy --guided --template-file infra/template.yaml --profile fogroute
    ```
-2. **Attach least-privilege IAM permissions to the Gen 3 environment:**
-   - Do **not** assume legacy `AmplifySSRComputeRole` applies automatically in Gen 3. Bind the IAM role via `aws amplifygen3 env edit --env production --role-arn <AmplifySSRComputeRoleArn>` (or Amplify Gen 3 Console -> Environment Settings -> Permissions) and verify whether your Gen 3 environment requires `amplify.amazonaws.com` or `amplifygen3.amazonaws.com` in the role trust policy.
+   Leave `AmplifyAppName` blank on the initial deploy; pass `OperationalAlertEmail` if you want CloudWatch DLQ/Lambda alarm emails.
+2. **Provision & attach the least-privilege Gen 3 execution role (Step 2 — after creating the Amplify Gen 3 app):**
+   - Update SAM with your Amplify Gen 3 app name (`AmplifyAppName`) so CloudFormation creates `AmplifyGen3ExecutionRole` (trusting `amplifygen3.amazonaws.com` with `aws:SourceAccount` and `ArnLike: arn:aws:amplifygen3:<region>:<account>:app/<app>/environment/*`):
+     ```powershell
+     sam deploy --template-file infra/template.yaml --parameter-overrides AmplifyAppName=<AmplifyAppName>
+     ```
+   - Attach the role to your Gen 3 environment and switch permission mode to `full` so the runtime can use the execution role's direct DynamoDB (`FogRouteJourneys`, `FogRouteNotifications/ByCreatedAt`) and EventBridge (`FogRouteEventBus`) permissions while the role itself remains least-privilege:
+     ```powershell
+     aws amplifygen3 env edit --app <AmplifyAppName> --env production --role-arn <AmplifyGen3ExecutionRoleArn>
+     aws amplifygen3 update --app <AmplifyAppName> --env production --role-permissions-mode full
+     ```
    - Never store `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` in frontend or `amplify.jsonc` env config.
 3. **Configure Server-Only Environment Variables in Amplify Gen 3:**
    - `FOGROUTE_DATA_MODE=aws`
