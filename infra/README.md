@@ -38,7 +38,8 @@ EventBridge Schedule (rate(15 minutes))
 | :--- | :--- | :--- |
 | **DynamoDB** | `FogRouteJourneys` | `PK: userId`, `SK: journeyId`; GSIs `ByStatus`, `ByCorridorStatus`; On-Demand (`PAY_PER_REQUEST`); SSE enabled |
 | **DynamoDB** | `FogRouteTelemetry` | `PK: trainId`, `SK: observedAt`; On-Demand; SSE enabled; 7-day TTL (`expiresAtEpoch`) |
-| **DynamoDB** | `FogRouteNotifications` | `PK: userId`, `SK: notificationId`; On-Demand; SSE enabled; 30-day TTL (`expiresAtEpoch`) |
+| **DynamoDB** | `FogRouteNotifications` | `PK: userId`, `SK: notificationId`; LSI `ByCreatedAt` (`createdAtIso`); On-Demand; SSE enabled; 30-day TTL (`expiresAtEpoch`) |
+| **SQS** | `EventBridgeDeliveryDLQ`, `LambdaAsyncFailureDLQ` | 14-day retention (`1209600s`), SSE-SQS encrypted dead-letter queues for delivery vs execution failures |
 | **EventBridge** | `FogRouteEventBus` | Custom bus + rules for `JourneyTracked`, `TrainDisruptionDetected`, `ConnectionRiskUpdated`, plus `ScheduledMonitoringRule` |
 | **Lambda** | `ScheduledJourneyMonitor` | Node.js 22 (`esbuild`), 256 MB, 30s timeout |
 | **Lambda** | `DisruptionProcessor` | Node.js 22 (`esbuild`), 256 MB, 30s timeout |
@@ -84,20 +85,15 @@ sam deploy --guided --template-file infra/template.yaml --profile fogroute
 
 ---
 
-## 6. AWS Amplify Hosting Setup (GitHub)
+## 6. AWS Amplify Hosting Setup & Compatibility Notes
 
-1. Deploy `infra/template.yaml` first and note the CloudFormation Outputs (`AmplifySSRComputeRoleArn`, `EventBusName`, table names, `DeployedRegion`).
-2. Open **AWS Amplify Console** in the **same AWS region** → **Create new app** → **GitHub**.
-3. Authorize GitHub through the AWS Console OAuth flow (do **not** commit GitHub personal access tokens to this repository).
-4. Select repository `SnowyErgo` and branch `main`. Amplify automatically detects `amplify.yml` at the repository root and configures Next.js SSR (`WEB_COMPUTE`).
-5. Under **App settings → IAM roles**, attach `AmplifySSRComputeRoleArn` as the **SSR Compute Role**.
-6. Under **App settings → Environment variables**, set:
-   - `FOGROUTE_DATA_MODE=aws`
-   - `DYNAMODB_TABLE_JOURNEYS=FogRouteJourneys`
-   - `DYNAMODB_TABLE_TELEMETRY=FogRouteTelemetry`
-   - `DYNAMODB_TABLE_NOTIFICATIONS=FogRouteNotifications`
-   - `EVENTBRIDGE_BUS_NAME=FogRouteEventBus`
-   *(Do NOT add `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY`; Amplify SSR uses the attached `AmplifySSRComputeRole`.)*
+- **Node.js Runtime:** `amplify.yml` pins **Node.js 22** (`nvm install 22 && nvm use 22`) before `npm ci` and `npm run build`.
+- **Next.js 16.5.3 SSR Preflight Status:** The repository runs `next@16.5.3` with `cacheComponents: true` and `partialPrefetching: true` (`next.config.ts`). AWS Amplify Hosting (`WEB_COMPUTE`) officially documents Next.js 12–15 SSR adapters; **Next.js 16.5.3 SSR runtime compatibility in Amplify has not yet been verified against a live Amplify deployment**.
+- **Safest Verification Path:**
+  1. Deploy `infra/template.yaml` first and note Outputs (`AmplifySSRComputeRoleArn`, `EventBusName`, table names, `DeployedRegion`).
+  2. Connect repository `SnowyErgo` (`main`) in **AWS Amplify Console** (same region as the SAM stack) using GitHub OAuth (never store tokens in the repo).
+  3. Attach `AmplifySSRComputeRoleArn` as the **SSR Compute Role** and configure `FOGROUTE_DATA_MODE=aws` + table/bus env vars.
+  4. Verify SSR routes (`/`, `/dashboard`, `/trains`, `/planner`, `/api/journeys`) in the live Amplify preview. If Amplify's SSR packager rejects Next 16 experimental flags, test removing `cacheComponents`/`partialPrefetching` in a feature branch or deploying via OpenNext / containerized SSR.
 
 ---
 

@@ -249,45 +249,60 @@ describe("AWS DynamoDB, EventBridge, Auth & API Integration", () => {
     expect(page2.hasMore).toBe(false);
   });
 
-  it("orders user notifications newest-first and paginates deterministically", async () => {
-    const aliceNotifications: AlertNotification[] = [
-      {
-        notificationId: "ntf-old",
-        userId: "usr-alice",
-        journeyId: "jrn-1",
-        riskTier: "MODERATE",
-        title: "Old",
-        message: "Old",
-        read: true,
-        createdAtIso: "2026-12-18T01:00:00.000Z",
-        metadata: {} as AlertNotification["metadata"],
-      },
-      {
-        notificationId: "ntf-newest",
-        userId: "usr-alice",
-        journeyId: "jrn-2",
-        riskTier: "CRITICAL",
-        title: "Newest",
-        message: "Newest",
-        read: false,
-        createdAtIso: "2026-12-18T05:00:00.000Z",
-        metadata: {} as AlertNotification["metadata"],
-      },
-      {
-        notificationId: "ntf-mid",
-        userId: "usr-alice",
-        journeyId: "jrn-3",
-        riskTier: "HIGH",
-        title: "Mid",
-        message: "Mid",
-        read: false,
-        createdAtIso: "2026-12-18T03:00:00.000Z",
-        metadata: {} as AlertNotification["metadata"],
-      },
-    ];
+  it("orders user notifications newest-first via ByCreatedAt LSI and paginates deterministically", async () => {
+    const newestNotif: AlertNotification = {
+      notificationId: "ntf-newest",
+      userId: "usr-alice",
+      journeyId: "jrn-2",
+      riskTier: "CRITICAL",
+      title: "Newest",
+      message: "Newest",
+      read: false,
+      createdAtIso: "2026-12-18T05:00:00.000Z",
+      metadata: {} as AlertNotification["metadata"],
+    };
+    const midNotif: AlertNotification = {
+      notificationId: "ntf-mid",
+      userId: "usr-alice",
+      journeyId: "jrn-3",
+      riskTier: "HIGH",
+      title: "Mid",
+      message: "Mid",
+      read: false,
+      createdAtIso: "2026-12-18T03:00:00.000Z",
+      metadata: {} as AlertNotification["metadata"],
+    };
+    const oldNotif: AlertNotification = {
+      notificationId: "ntf-old",
+      userId: "usr-alice",
+      journeyId: "jrn-1",
+      riskTier: "MODERATE",
+      title: "Old",
+      message: "Old",
+      read: true,
+      createdAtIso: "2026-12-18T01:00:00.000Z",
+      metadata: {} as AlertNotification["metadata"],
+    };
 
     const mockDdb = {
-      send: vi.fn().mockResolvedValue({ Items: aliceNotifications }),
+      send: vi.fn().mockImplementation(async (cmd) => {
+        if (cmd.input.Select === "COUNT") {
+          return { Count: 2 };
+        }
+        expect(cmd.input.IndexName).toBe("ByCreatedAt");
+        expect(cmd.input.ScanIndexForward).toBe(false);
+        if (!cmd.input.ExclusiveStartKey) {
+          return {
+            Items: [newestNotif, midNotif],
+            LastEvaluatedKey: {
+              userId: "usr-alice",
+              notificationId: "ntf-mid",
+              createdAtIso: midNotif.createdAtIso,
+            },
+          };
+        }
+        return { Items: [oldNotif] };
+      }),
     };
 
     const page1 = await listUserNotifications(

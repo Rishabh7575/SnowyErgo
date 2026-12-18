@@ -114,11 +114,22 @@ Resources:
           AttributeType: S
         - AttributeName: notificationId
           AttributeType: S
+        - AttributeName: createdAtIso
+          AttributeType: S
       KeySchema:
         - AttributeName: userId
           KeyType: HASH
         - AttributeName: notificationId
           KeyType: RANGE
+      LocalSecondaryIndexes:
+        - IndexName: ByCreatedAt
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: createdAtIso
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
 
   # ============================================================================
   # 2. Amazon SNS Topic & Optional Conditional Email Subscription
@@ -144,6 +155,40 @@ Resources:
     Type: AWS::Events::EventBus
     Properties:
       Name: FogRouteEventBus
+
+  # ============================================================================
+  # 3b. Amazon SQS Dead-Letter Queues (EventBridge Delivery & Lambda Failures)
+  # ============================================================================
+  EventBridgeDeliveryDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-EventBridgeDeliveryDLQ"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  EventBridgeDeliveryDLQPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref EventBridgeDeliveryDLQ
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt EventBridgeDeliveryDLQ.Arn
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/*"
+
+  LambdaAsyncFailureDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-LambdaAsyncFailureDLQ"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
 
   # ============================================================================
   # 4. CloudWatch Log Groups (7-day retention for cost control)
@@ -203,6 +248,10 @@ Resources:
                 Action:
                   - events:PutEvents
                 Resource: !GetAtt FogRouteEventBus.Arn
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt LambdaAsyncFailureDLQ.Arn
 
   DisruptionProcessorRole:
     Type: AWS::IAM::Role
@@ -239,6 +288,10 @@ Resources:
                 Action:
                   - events:PutEvents
                 Resource: !GetAtt FogRouteEventBus.Arn
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt LambdaAsyncFailureDLQ.Arn
 
   ConnectionRiskEvaluatorRole:
     Type: AWS::IAM::Role
@@ -267,12 +320,18 @@ Resources:
                 Resource: !GetAtt FogRouteJourneysTable.Arn
               - Effect: Allow
                 Action:
+                  - dynamodb:GetItem
                   - dynamodb:PutItem
+                  - dynamodb:UpdateItem
                 Resource: !GetAtt FogRouteNotificationsTable.Arn
               - Effect: Allow
                 Action:
                   - sns:Publish
                 Resource: !Ref FogRouteAlertsTopic
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt LambdaAsyncFailureDLQ.Arn
 
   AmplifySSRComputeRole:
     Type: AWS::IAM::Role
@@ -301,6 +360,7 @@ Resources:
                   - !Sub "${FogRouteJourneysTable.Arn}/index/*"
                   - !GetAtt FogRouteTelemetryTable.Arn
                   - !GetAtt FogRouteNotificationsTable.Arn
+                  - !Sub "${FogRouteNotificationsTable.Arn}/index/*"
               - Effect: Allow
                 Action:
                   - events:PutEvents
@@ -310,7 +370,7 @@ Resources:
                   - logs:CreateLogGroup
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplify/*"
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplify/*:*"
 
   # ============================================================================
   # 6. AWS Lambda Functions (TypeScript compiled via SAM esbuild)
@@ -332,6 +392,13 @@ Resources:
       Role: !GetAtt ScheduledJourneyMonitorRole.Arn
       LoggingConfig:
         LogGroup: !Ref ScheduledJourneyMonitorLogGroup
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        MaximumEventAgeInSeconds: 3600
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt LambdaAsyncFailureDLQ.Arn
       Environment:
         Variables:
           JOURNEYS_TABLE: !Ref FogRouteJourneysTable
@@ -355,6 +422,13 @@ Resources:
       Role: !GetAtt DisruptionProcessorRole.Arn
       LoggingConfig:
         LogGroup: !Ref DisruptionProcessorLogGroup
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        MaximumEventAgeInSeconds: 3600
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt LambdaAsyncFailureDLQ.Arn
       Environment:
         Variables:
           JOURNEYS_TABLE: !Ref FogRouteJourneysTable
@@ -378,6 +452,13 @@ Resources:
       Role: !GetAtt ConnectionRiskEvaluatorRole.Arn
       LoggingConfig:
         LogGroup: !Ref ConnectionRiskEvaluatorLogGroup
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        MaximumEventAgeInSeconds: 3600
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt LambdaAsyncFailureDLQ.Arn
       Environment:
         Variables:
           JOURNEYS_TABLE: !Ref FogRouteJourneysTable
@@ -396,6 +477,11 @@ Resources:
       Targets:
         - Id: ScheduledJourneyMonitorTarget
           Arn: !GetAtt ScheduledJourneyMonitorFunction.Arn
+          RetryPolicy:
+            MaximumRetryAttempts: 2
+            MaximumEventAgeInSeconds: 3600
+          DeadLetterConfig:
+            Arn: !GetAtt EventBridgeDeliveryDLQ.Arn
 
   ScheduledMonitoringPermission:
     Type: AWS::Lambda::Permission
@@ -419,6 +505,11 @@ Resources:
       Targets:
         - Id: DisruptionProcessorTarget
           Arn: !GetAtt DisruptionProcessorFunction.Arn
+          RetryPolicy:
+            MaximumRetryAttempts: 2
+            MaximumEventAgeInSeconds: 3600
+          DeadLetterConfig:
+            Arn: !GetAtt EventBridgeDeliveryDLQ.Arn
 
   TrainDisruptionDetectedPermission:
     Type: AWS::Lambda::Permission
@@ -442,6 +533,11 @@ Resources:
       Targets:
         - Id: JourneyTrackedEvaluatorTarget
           Arn: !GetAtt ConnectionRiskEvaluatorFunction.Arn
+          RetryPolicy:
+            MaximumRetryAttempts: 2
+            MaximumEventAgeInSeconds: 3600
+          DeadLetterConfig:
+            Arn: !GetAtt EventBridgeDeliveryDLQ.Arn
 
   JourneyTrackedPermission:
     Type: AWS::Lambda::Permission
@@ -465,6 +561,11 @@ Resources:
       Targets:
         - Id: ConnectionRiskEvaluatorTarget
           Arn: !GetAtt ConnectionRiskEvaluatorFunction.Arn
+          RetryPolicy:
+            MaximumRetryAttempts: 2
+            MaximumEventAgeInSeconds: 3600
+          DeadLetterConfig:
+            Arn: !GetAtt EventBridgeDeliveryDLQ.Arn
 
   ConnectionRiskUpdatedPermission:
     Type: AWS::Lambda::Permission
@@ -493,3 +594,7 @@ Outputs:
   AmplifySSRComputeRoleArn:
     Description: Attach this IAM role ARN to AWS Amplify Hosting SSR Compute settings
     Value: !GetAtt AmplifySSRComputeRole.Arn
+  EventBridgeDeliveryDLQUrl:
+    Value: !Ref EventBridgeDeliveryDLQ
+  LambdaAsyncFailureDLQUrl:
+    Value: !Ref LambdaAsyncFailureDLQ

@@ -19,6 +19,7 @@ export interface PersistedJourneyRecord extends Journey {
   eventDispatchStatus: EventDispatchStatus;
   trackingPublished: boolean;
   trackingEventId?: string;
+  alertEpoch?: number;
 }
 
 export interface DynamoDeps {
@@ -33,7 +34,9 @@ const journeyCursorSchema = z.object({
 });
 
 const notificationCursorSchema = z.object({
-  offset: z.number().int().min(0),
+  userId: z.string().min(1),
+  notificationId: z.string().min(1),
+  createdAtIso: z.string().min(1),
 });
 
 function encodeBase64Url(obj: unknown): string {
@@ -223,10 +226,9 @@ export async function markJourneyTrackingPublished(
 }
 
 /**
- * Queries user-scoped notifications from FogRouteNotifications (PK: userId,
- * SK: notificationId). Since the table schema has no createdAtIso secondary
- * index, the user's partition is queried and sorted newest-first server-side
- * before applying deterministic cursor pagination.
+ * Queries user-scoped notifications from FogRouteNotifications using the
+ * ByCreatedAt LSI (PK: userId, SK: createdAtIso) with ScanIndexForward=false
+ * for native newest-first DynamoDB pagination.
  */
 export async function listUserNotifications(
   params: {
@@ -247,54 +249,66 @@ export async function listUserNotifications(
   const tableName =
     deps.notificationsTable ?? getDynamoTableNames().notifications;
   const limit = params.limit ?? 20;
-  const offset = params.cursor
-    ? decodeCursor(params.cursor, notificationCursorSchema).offset
-    : 0;
+
+  const exclusiveStartKey = params.cursor
+    ? decodeCursor(params.cursor, notificationCursorSchema)
+    : undefined;
+
+  if (exclusiveStartKey && exclusiveStartKey.userId !== params.userId) {
+    throw new ValidationError("Pagination cursor does not match active user");
+  }
 
   try {
-    const allItems: AlertNotification[] = [];
-    let lastEvaluatedKey: Record<string, unknown> | undefined;
+    const response = await client.send(
+      new QueryCommand({
+        TableName: tableName,
+        IndexName: "ByCreatedAt",
+        KeyConditionExpression: "userId = :uid",
+        ScanIndexForward: false,
+        Limit: limit,
+        ...(params.unreadOnly
+          ? {
+              FilterExpression: "#read = :falseVal",
+              ExpressionAttributeNames: { "#read": "read" },
+              ExpressionAttributeValues: {
+                ":uid": params.userId,
+                ":falseVal": false,
+              },
+            }
+          : {
+              ExpressionAttributeValues: {
+                ":uid": params.userId,
+              },
+            }),
+        ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
+      }),
+    );
 
-    do {
-      const response = await client.send(
-        new QueryCommand({
-          TableName: tableName,
-          KeyConditionExpression: "userId = :uid",
-          ExpressionAttributeValues: {
-            ":uid": params.userId,
-          },
-          ...(lastEvaluatedKey ? { ExclusiveStartKey: lastEvaluatedKey } : {}),
-        }),
-      );
-      if (response.Items) {
-        allItems.push(...(response.Items as AlertNotification[]));
-      }
-      lastEvaluatedKey = response.LastEvaluatedKey as
-        | Record<string, unknown>
-        | undefined;
-    } while (lastEvaluatedKey);
+    const items = (response.Items ?? []) as AlertNotification[];
+    const lastKey = response.LastEvaluatedKey as
+      | { userId: string; notificationId: string; createdAtIso: string }
+      | undefined;
 
-    const unreadCount = allItems.filter((n) => !n.read).length;
-    const filtered = params.unreadOnly
-      ? allItems.filter((n) => !n.read)
-      : allItems;
-
-    filtered.sort((a, b) => {
-      const timeCmp = b.createdAtIso.localeCompare(a.createdAtIso);
-      if (timeCmp !== 0) return timeCmp;
-      return b.notificationId.localeCompare(a.notificationId);
-    });
-
-    const pageItems = filtered.slice(offset, offset + limit);
-    const nextOffset = offset + pageItems.length;
-    const hasMore = nextOffset < filtered.length;
+    const countRes = await client.send(
+      new QueryCommand({
+        TableName: tableName,
+        KeyConditionExpression: "userId = :uid",
+        FilterExpression: "#read = :falseVal",
+        ExpressionAttributeNames: { "#read": "read" },
+        ExpressionAttributeValues: {
+          ":uid": params.userId,
+          ":falseVal": false,
+        },
+        Select: "COUNT",
+      }),
+    );
 
     return {
-      items: pageItems,
-      nextCursor: hasMore ? encodeBase64Url({ offset: nextOffset }) : null,
-      hasMore,
-      totalCount: filtered.length,
-      unreadCount,
+      items,
+      nextCursor: lastKey ? encodeBase64Url(lastKey) : null,
+      hasMore: Boolean(lastKey),
+      totalCount: items.length,
+      unreadCount: countRes.Count ?? items.filter((n) => !n.read).length,
     };
   } catch (err) {
     if (err instanceof ValidationError) throw err;

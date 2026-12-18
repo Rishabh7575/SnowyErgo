@@ -45,6 +45,33 @@ function getDefaultDeps(): MonitorDeps {
   };
 }
 
+async function countActiveJourneysPaginated(
+  docClient: Pick<DynamoDBDocumentClient, "send">,
+  journeysTable: string,
+): Promise<number> {
+  let count = 0;
+  let lastEvaluatedKey: Record<string, unknown> | undefined;
+
+  do {
+    const res = await docClient.send(
+      new QueryCommand({
+        TableName: journeysTable,
+        IndexName: "ByStatus",
+        KeyConditionExpression: "#status = :active",
+        ExpressionAttributeNames: { "#status": "status" },
+        ExpressionAttributeValues: { ":active": "ACTIVE" },
+        ...(lastEvaluatedKey ? { ExclusiveStartKey: lastEvaluatedKey } : {}),
+      }),
+    );
+    count += res.Items?.length ?? 0;
+    lastEvaluatedKey = res.LastEvaluatedKey as
+      | Record<string, unknown>
+      | undefined;
+  } while (lastEvaluatedKey);
+
+  return count;
+}
+
 export function createScheduledMonitorHandler(deps: MonitorDeps) {
   return async function scheduledJourneyMonitor(
     event: ScheduledEvent,
@@ -62,17 +89,10 @@ export function createScheduledMonitorHandler(deps: MonitorDeps) {
       observedAt,
     });
 
-    const activeJourneysRes = await deps.docClient.send(
-      new QueryCommand({
-        TableName: deps.journeysTable,
-        IndexName: "ByStatus",
-        KeyConditionExpression: "#status = :active",
-        ExpressionAttributeNames: { "#status": "status" },
-        ExpressionAttributeValues: { ":active": "ACTIVE" },
-      }),
+    const activeJourneysCount = await countActiveJourneysPaginated(
+      deps.docClient,
+      deps.journeysTable,
     );
-
-    const activeJourneysCount = activeJourneysRes.Items?.length ?? 0;
 
     const [trains, weatherList] = await Promise.all([
       deps.provider.listTrains(),
@@ -149,17 +169,26 @@ export function createScheduledMonitorHandler(deps: MonitorDeps) {
       }
     }
 
-    // EventBridge PutEvents accepts max 10 entries per batch
+    let totalFailedEntries = 0;
     for (let i = 0; i < disruptionEntries.length; i += 10) {
       const batch = disruptionEntries.slice(i, i + 10);
       const putRes = await deps.eventBridgeClient.send(
         new PutEventsCommand({ Entries: batch }),
       );
-      if ((putRes.FailedEntryCount ?? 0) > 0) {
-        logStructured("WARN", SERVICE, "Partial EventBridge PutEvents failure", {
-          failedCount: putRes.FailedEntryCount,
+      const failed = putRes.FailedEntryCount ?? 0;
+      if (failed > 0) {
+        totalFailedEntries += failed;
+        logStructured("ERROR", SERVICE, "EventBridge PutEvents batch had failures", {
+          failedCount: failed,
+          entries: putRes.Entries,
         });
       }
+    }
+
+    if (totalFailedEntries > 0) {
+      throw new Error(
+        `Failed to publish ${totalFailedEntries} TrainDisruptionDetected event(s) to EventBridge`,
+      );
     }
 
     logStructured("INFO", SERVICE, "Completed scheduled corridor sweep", {

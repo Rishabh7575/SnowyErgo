@@ -13,17 +13,26 @@ import type { EventBridgeEvent } from "aws-lambda";
 import {
   FOGROUTE_EVENT_SOURCE,
   FOGROUTE_EVENT_TYPES,
+  getWorstRiskTier,
+  RISK_SEVERITY_ORDER,
   trainDisruptionDetectedDetailSchema,
   type ConnectionRiskUpdatedDetail,
   type TrainDisruptionDetectedDetail,
 } from "../../src/lib/aws/events";
 import { evaluateJourneyConnections } from "../../src/lib/engines";
 import { SeededWinterRailProvider } from "../../src/lib/providers";
-import type { Journey } from "../../src/lib/types";
+import type { Journey, RiskTier, TrainStatusCode } from "../../src/lib/types";
+import { addMinutesToIso, diffMinutes } from "../../src/lib/utils/timezone";
 import { logStructured } from "../shared/logger";
 
 const SERVICE = "DisruptionProcessor";
 const TELEMETRY_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+export interface PersistedCorridorJourney extends Journey {
+  corridorId: string;
+  riskTier?: RiskTier;
+  alertEpoch?: number;
+}
 
 export interface DisruptionProcessorDeps {
   docClient: Pick<DynamoDBDocumentClient, "send">;
@@ -46,6 +55,120 @@ function getDefaultDeps(): DisruptionProcessorDeps {
   };
 }
 
+function applyDisruptionToJourney(
+  journey: PersistedCorridorJourney,
+  detail: TrainDisruptionDetectedDetail,
+): { updatedJourney: PersistedCorridorJourney; affected: boolean } {
+  const updated = structuredClone(journey);
+  const updatedLegIds = new Set<string>();
+
+  for (const leg of updated.legs) {
+    if (
+      leg.trainId === detail.trainId ||
+      leg.trainNumber === detail.trainNumber
+    ) {
+      updatedLegIds.add(leg.legId);
+      leg.estimatedDelayMinutes = detail.delayMinutes;
+      leg.estimatedArrivalIso = addMinutesToIso(
+        leg.scheduledArrivalIso,
+        detail.delayMinutes,
+      );
+      leg.estimatedDepartureIso = addMinutesToIso(
+        leg.scheduledDepartureIso,
+        Math.min(detail.delayMinutes, leg.estimatedDelayMinutes),
+      );
+      leg.statusCode = detail.statusCode as TrainStatusCode;
+      leg.metadata = {
+        ...leg.metadata,
+        observedAtIso: detail.observedAtIso,
+        fetchedAtIso: detail.observedAtIso,
+        freshnessAgeMinutes: 0,
+        availability: "AVAILABLE",
+      };
+    }
+  }
+
+  if (updatedLegIds.size === 0) {
+    return { updatedJourney: updated, affected: false };
+  }
+
+  for (const conn of updated.connections) {
+    if (updatedLegIds.has(conn.incomingLegId)) {
+      const incoming = updated.legs.find((l) => l.legId === conn.incomingLegId);
+      if (incoming) {
+        conn.transferWindow.incomingArrivalEstimatedIso =
+          incoming.estimatedArrivalIso;
+        conn.transferWindow.effectiveBufferMinutes =
+          Math.round(
+            (diffMinutes(
+              incoming.estimatedArrivalIso,
+              conn.transferWindow.outgoingDepartureScheduledIso,
+            ) -
+              conn.transferWindow.requiredTransferMinutes) *
+              100,
+          ) / 100;
+      }
+    }
+  }
+
+  updated.updatedAtIso = detail.observedAtIso;
+  return { updatedJourney: updated, affected: true };
+}
+
+function computeNextAlertEpoch(
+  previousRiskTier: RiskTier,
+  newRiskTier: RiskTier,
+  currentEpoch: number,
+): number {
+  const wasAlertable =
+    previousRiskTier === "HIGH" || previousRiskTier === "CRITICAL";
+  const isAlertable = newRiskTier === "HIGH" || newRiskTier === "CRITICAL";
+
+  if (!wasAlertable && isAlertable) {
+    return currentEpoch + 1;
+  }
+  if (previousRiskTier === "HIGH" && newRiskTier === "CRITICAL") {
+    return currentEpoch + 1;
+  }
+  if (isAlertable && currentEpoch === 0) {
+    return 1;
+  }
+  return currentEpoch;
+}
+
+async function queryActiveCorridorJourneysPaginated(
+  docClient: Pick<DynamoDBDocumentClient, "send">,
+  journeysTable: string,
+  corridorId: string,
+): Promise<PersistedCorridorJourney[]> {
+  const items: PersistedCorridorJourney[] = [];
+  let lastEvaluatedKey: Record<string, unknown> | undefined;
+
+  do {
+    const res = await docClient.send(
+      new QueryCommand({
+        TableName: journeysTable,
+        IndexName: "ByCorridorStatus",
+        KeyConditionExpression: "corridorId = :cor AND #status = :active",
+        ExpressionAttributeNames: { "#status": "status" },
+        ExpressionAttributeValues: {
+          ":cor": corridorId,
+          ":active": "ACTIVE",
+        },
+        ...(lastEvaluatedKey ? { ExclusiveStartKey: lastEvaluatedKey } : {}),
+      }),
+    );
+    if (res.Items) {
+      items.push(...(res.Items as PersistedCorridorJourney[]));
+    }
+    lastEvaluatedKey = res.LastEvaluatedKey as
+      | Record<string, unknown>
+      | undefined;
+  } while (lastEvaluatedKey);
+
+  return items;
+}
+
 export function createDisruptionProcessorHandler(
   deps: DisruptionProcessorDeps,
 ) {
@@ -54,7 +177,11 @@ export function createDisruptionProcessorHandler(
       typeof FOGROUTE_EVENT_TYPES.TRAIN_DISRUPTION_DETECTED,
       TrainDisruptionDetectedDetail
     >,
-  ): Promise<{ journeysEvaluated: number; riskEventsEmitted: number }> {
+  ): Promise<{
+    journeysScanned: number;
+    journeysEvaluated: number;
+    riskEventsEmitted: number;
+  }> {
     const parsed = trainDisruptionDetectedDetailSchema.safeParse(event.detail);
     if (!parsed.success) {
       logStructured("ERROR", SERVICE, "Invalid TrainDisruptionDetected payload", {
@@ -92,23 +219,13 @@ export function createDisruptionProcessorHandler(
       }
     }
 
-    const journeysRes = await deps.docClient.send(
-      new QueryCommand({
-        TableName: deps.journeysTable,
-        IndexName: "ByCorridorStatus",
-        KeyConditionExpression: "corridorId = :cor AND #status = :active",
-        ExpressionAttributeNames: { "#status": "status" },
-        ExpressionAttributeValues: {
-          ":cor": detail.corridorId,
-          ":active": "ACTIVE",
-        },
-      }),
+    const corridorJourneys = await queryActiveCorridorJourneysPaginated(
+      deps.docClient,
+      deps.journeysTable,
+      detail.corridorId,
     );
 
-    const items = (journeysRes.Items ?? []) as Array<
-      Journey & { corridorId: string }
-    >;
-
+    let journeysEvaluated = 0;
     const riskEvents: Array<{
       Source: string;
       DetailType: string;
@@ -116,28 +233,63 @@ export function createDisruptionProcessorHandler(
       Detail: string;
     }> = [];
 
-    for (const journey of items) {
-      const risks = await evaluateJourneyConnections(journey, deps.provider, {
-        evaluatedAtIso: detail.observedAtIso,
-      });
+    for (const rawJourney of corridorJourneys) {
+      const { updatedJourney, affected } = applyDisruptionToJourney(
+        rawJourney,
+        detail,
+      );
+      if (!affected) {
+        continue;
+      }
+
+      const risks = await evaluateJourneyConnections(
+        updatedJourney,
+        deps.provider,
+        { evaluatedAtIso: detail.observedAtIso },
+      );
 
       if (risks.length === 0) continue;
-      const order = { LOW: 0, MODERATE: 1, HIGH: 2, CRITICAL: 3 } as const;
-      let worst = risks[0]!;
+      journeysEvaluated += 1;
+
+      const worstTier = getWorstRiskTier(risks.map((r) => r.riskTier));
+      let worstConnRisk = risks[0]!;
       for (const r of risks) {
-        if (order[r.riskTier] > order[worst.riskTier]) {
-          worst = r;
+        if (
+          RISK_SEVERITY_ORDER[r.riskTier] >
+            RISK_SEVERITY_ORDER[worstConnRisk.riskTier] ||
+          (r.riskTier === worstConnRisk.riskTier &&
+            r.effectiveTransferBufferMinutes <
+              worstConnRisk.effectiveTransferBufferMinutes)
+        ) {
+          worstConnRisk = r;
         }
       }
+
+      const previousRiskTier: RiskTier = rawJourney.riskTier ?? "LOW";
+      const nextAlertEpoch = computeNextAlertEpoch(
+        previousRiskTier,
+        worstTier,
+        rawJourney.alertEpoch ?? 0,
+      );
 
       await deps.docClient.send(
         new UpdateCommand({
           TableName: deps.journeysTable,
-          Key: { userId: journey.userId, journeyId: journey.journeyId },
+          Key: { userId: rawJourney.userId, journeyId: rawJourney.journeyId },
           UpdateExpression:
-            "SET riskTier = :tier, updatedAtIso = :updated, lastEvaluatedEventId = :evtId",
+            "SET legs = :legs, connections = :conns, riskTier = :tier, alertEpoch = :epoch, connectionRisks = :risks, updatedAtIso = :updated, lastEvaluatedEventId = :evtId",
           ExpressionAttributeValues: {
-            ":tier": worst.riskTier,
+            ":legs": updatedJourney.legs,
+            ":conns": updatedJourney.connections,
+            ":tier": worstTier,
+            ":epoch": nextAlertEpoch,
+            ":risks": risks.map((r) => ({
+              connectionId: r.connectionId,
+              riskTier: r.riskTier,
+              effectiveTransferBufferMinutes: r.effectiveTransferBufferMinutes,
+              explanation: r.explanation,
+              recommendedAction: r.recommendedAction,
+            })),
             ":updated": detail.observedAtIso,
             ":evtId": detail.eventId,
           },
@@ -145,16 +297,19 @@ export function createDisruptionProcessorHandler(
       );
 
       const riskDetail: ConnectionRiskUpdatedDetail = {
-        eventId: `${detail.eventId}-${worst.connectionId}`,
-        journeyId: journey.journeyId,
-        userId: journey.userId,
-        connectionId: worst.connectionId,
-        riskTier: worst.riskTier,
-        effectiveBufferMinutes: worst.effectiveTransferBufferMinutes,
-        heuristicRiskScore: worst.heuristicRiskScore,
-        connectionSuccessProbability: worst.connectionSuccessProbability,
-        recommendedAction: worst.recommendedAction,
-        evaluatedAtIso: worst.evaluatedAtIso,
+        eventId: `${detail.eventId}-${worstConnRisk.connectionId}`,
+        journeyId: rawJourney.journeyId,
+        userId: rawJourney.userId,
+        connectionId: worstConnRisk.connectionId,
+        previousRiskTier,
+        riskTier: worstTier,
+        alertEpoch: nextAlertEpoch,
+        effectiveBufferMinutes: worstConnRisk.effectiveTransferBufferMinutes,
+        heuristicRiskScore: worstConnRisk.heuristicRiskScore,
+        connectionSuccessProbability:
+          worstConnRisk.connectionSuccessProbability,
+        recommendedAction: worstConnRisk.recommendedAction,
+        evaluatedAtIso: worstConnRisk.evaluatedAtIso,
       };
 
       riskEvents.push({
@@ -165,20 +320,37 @@ export function createDisruptionProcessorHandler(
       });
     }
 
+    let totalFailedEntries = 0;
     for (let i = 0; i < riskEvents.length; i += 10) {
-      await deps.eventBridgeClient.send(
+      const putRes = await deps.eventBridgeClient.send(
         new PutEventsCommand({ Entries: riskEvents.slice(i, i + 10) }),
+      );
+      const failed = putRes.FailedEntryCount ?? 0;
+      if (failed > 0) {
+        totalFailedEntries += failed;
+        logStructured("ERROR", SERVICE, "EventBridge PutEvents batch failed", {
+          failedCount: failed,
+          entries: putRes.Entries,
+        });
+      }
+    }
+
+    if (totalFailedEntries > 0) {
+      throw new Error(
+        `Failed to publish ${totalFailedEntries} ConnectionRiskUpdated event(s) to EventBridge`,
       );
     }
 
     logStructured("INFO", SERVICE, "Processed corridor disruption", {
       corridorId: detail.corridorId,
-      journeysEvaluated: items.length,
+      journeysScanned: corridorJourneys.length,
+      journeysEvaluated,
       riskEventsEmitted: riskEvents.length,
     });
 
     return {
-      journeysEvaluated: items.length,
+      journeysScanned: corridorJourneys.length,
+      journeysEvaluated,
       riskEventsEmitted: riskEvents.length,
     };
   };

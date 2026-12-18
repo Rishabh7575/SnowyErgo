@@ -86,6 +86,7 @@ export async function trackJourneyInAws(
     updatedAtIso: nowIso,
     eventDispatchStatus: "PENDING",
     trackingPublished: false,
+    alertEpoch: 0,
     metadata: {
       sourceId: "fogroute-aws-api",
       sourceType: "dynamodb",

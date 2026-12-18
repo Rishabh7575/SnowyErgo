@@ -11,6 +11,7 @@ import {
   buildIdempotentNotificationId,
   connectionRiskUpdatedDetailSchema,
   FOGROUTE_EVENT_TYPES,
+  getWorstRiskTier,
   journeyTrackedDetailSchema,
   type ConnectionRiskUpdatedDetail,
   type JourneyTrackedDetail,
@@ -55,10 +56,13 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
       | typeof FOGROUTE_EVENT_TYPES.CONNECTION_RISK_UPDATED,
       JourneyTrackedDetail | ConnectionRiskUpdatedDetail
     >,
-  ): Promise<{ action: string; notified: boolean }> {
+  ): Promise<{ action: string; persisted?: boolean; notified: boolean }> {
     if (event["detail-type"] === FOGROUTE_EVENT_TYPES.JOURNEY_TRACKED) {
       const parsed = journeyTrackedDetailSchema.safeParse(event.detail);
       if (!parsed.success) {
+        logStructured("ERROR", SERVICE, "Invalid JourneyTracked payload", {
+          issues: parsed.error.issues,
+        });
         throw new Error("Invalid JourneyTracked event payload");
       }
       const detail = parsed.data;
@@ -81,15 +85,27 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
       const risks = await evaluateJourneyConnections(journey, deps.provider, {
         evaluatedAtIso: detail.trackedAtIso,
       });
-      const worstTier = risks[0]?.riskTier ?? "LOW";
+
+      const worstTier = getWorstRiskTier(risks.map((r) => r.riskTier));
+      const initialEpoch =
+        worstTier === "HIGH" || worstTier === "CRITICAL" ? 1 : 0;
 
       await deps.docClient.send(
         new UpdateCommand({
           TableName: deps.journeysTable,
           Key: { userId: journey.userId, journeyId: journey.journeyId },
-          UpdateExpression: "SET riskTier = :tier, updatedAtIso = :updated",
+          UpdateExpression:
+            "SET riskTier = :tier, alertEpoch = :epoch, connectionRisks = :risks, updatedAtIso = :updated",
           ExpressionAttributeValues: {
             ":tier": worstTier,
+            ":epoch": initialEpoch,
+            ":risks": risks.map((r) => ({
+              connectionId: r.connectionId,
+              riskTier: r.riskTier,
+              effectiveTransferBufferMinutes: r.effectiveTransferBufferMinutes,
+              explanation: r.explanation,
+              recommendedAction: r.recommendedAction,
+            })),
             ":updated": detail.trackedAtIso,
           },
         }),
@@ -97,6 +113,7 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
 
       logStructured("INFO", SERVICE, "Evaluated initial tracked journey", {
         journeyId: journey.journeyId,
+        connectionsEvaluated: risks.length,
         riskTier: worstTier,
       });
 
@@ -106,6 +123,9 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
     if (event["detail-type"] === FOGROUTE_EVENT_TYPES.CONNECTION_RISK_UPDATED) {
       const parsed = connectionRiskUpdatedDetailSchema.safeParse(event.detail);
       if (!parsed.success) {
+        logStructured("ERROR", SERVICE, "Invalid ConnectionRiskUpdated payload", {
+          issues: parsed.error.issues,
+        });
         throw new Error("Invalid ConnectionRiskUpdated event payload");
       }
       const detail = parsed.data;
@@ -143,17 +163,16 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
         }
       }
 
-      const dateBucket = detail.evaluatedAtIso.slice(0, 10);
       const notificationId = buildIdempotentNotificationId(
         detail.journeyId,
         detail.connectionId,
         detail.riskTier,
-        dateBucket,
+        detail.alertEpoch,
       );
       const expiresAtEpoch =
         Math.floor(Date.now() / 1000) + NOTIFICATION_TTL_SECONDS;
 
-      let isNewNotification = true;
+      let shouldPublishSns = true;
       try {
         await deps.docClient.send(
           new PutCommand({
@@ -164,9 +183,12 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
               journeyId: detail.journeyId,
               connectionId: detail.connectionId,
               riskTier: detail.riskTier,
+              alertEpoch: detail.alertEpoch,
               title: `FogRoute ${detail.riskTier} Connection Alert`,
               message: `Effective buffer ${detail.effectiveBufferMinutes}m. ${recoverySummary}`,
+              recommendedAction: detail.recommendedAction,
               read: false,
+              snsPublished: false,
               createdAtIso: detail.evaluatedAtIso,
               expiresAtEpoch,
             },
@@ -175,16 +197,46 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
         );
       } catch (err) {
         if ((err as { name?: string }).name === "ConditionalCheckFailedException") {
-          isNewNotification = false;
-          logStructured("INFO", SERVICE, "Duplicate notification suppressed", {
-            notificationId,
-          });
+          const existingRes = await deps.docClient.send(
+            new GetCommand({
+              TableName: deps.notificationsTable,
+              Key: { userId: detail.userId, notificationId },
+            }),
+          );
+          const existing = existingRes.Item as
+            | { snsPublished?: boolean }
+            | undefined;
+
+          if (existing?.snsPublished) {
+            shouldPublishSns = false;
+            logStructured("INFO", SERVICE, "Duplicate notification suppressed", {
+              notificationId,
+              alertEpoch: detail.alertEpoch,
+            });
+          } else {
+            logStructured("INFO", SERVICE, "Retrying SNS publish for existing pending notification", {
+              notificationId,
+            });
+          }
         } else {
           throw err;
         }
       }
 
-      if (isNewNotification && deps.alertsTopicArn) {
+      const hasTopicArn = Boolean(deps.alertsTopicArn?.trim());
+      if (!hasTopicArn) {
+        logStructured("INFO", SERVICE, "SNS topic ARN not configured; skipping SNS publish", {
+          notificationId,
+        });
+        return {
+          action: "ALERT_PERSISTED_SNS_DISABLED",
+          persisted: true,
+          notified: false,
+        };
+      }
+
+      let notified = false;
+      if (shouldPublishSns) {
         await deps.snsClient.send(
           new PublishCommand({
             TopicArn: deps.alertsTopicArn,
@@ -192,6 +244,7 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
             Message: [
               `FogRoute Winter Connection Alert`,
               `Journey: ${detail.journeyId}`,
+              `Connection: ${detail.connectionId}`,
               `Risk Tier: ${detail.riskTier}`,
               `Effective Transfer Buffer: ${detail.effectiveBufferMinutes}m`,
               `Recommended Recovery: ${recoverySummary}`,
@@ -199,17 +252,28 @@ export function createRiskEvaluatorHandler(deps: RiskEvaluatorDeps) {
             ].join("\n"),
           }),
         );
+
+        await deps.docClient.send(
+          new UpdateCommand({
+            TableName: deps.notificationsTable,
+            Key: { userId: detail.userId, notificationId },
+            UpdateExpression: "SET snsPublished = :trueVal",
+            ExpressionAttributeValues: { ":trueVal": true },
+          }),
+        );
+        notified = true;
       }
 
       logStructured("INFO", SERVICE, "Processed risk alert", {
         notificationId,
-        isNewNotification,
-        snsPublished: isNewNotification && Boolean(deps.alertsTopicArn),
+        alertEpoch: detail.alertEpoch,
+        snsPublished: notified,
       });
 
       return {
         action: "ALERT_PROCESSED",
-        notified: isNewNotification && Boolean(deps.alertsTopicArn),
+        persisted: true,
+        notified,
       };
     }
 
