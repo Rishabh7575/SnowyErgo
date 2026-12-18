@@ -13,6 +13,11 @@ import {
   type CognitoAuthDeps,
 } from "@/lib/aws/cognito";
 import { getServerEnv } from "@/lib/aws/env";
+import {
+  enforceRateLimit,
+  resolveTrustedClientKey,
+  type RateLimitDeps,
+} from "@/lib/aws/rate-limit";
 import { apiError, apiSuccess } from "@/lib/utils/api-response";
 import { UnauthorizedError } from "@/lib/utils/errors";
 
@@ -25,12 +30,22 @@ function clearAuthCookies(res: NextResponse): NextResponse {
   return res;
 }
 
-export function createAuthRefreshPostHandler(deps: CognitoAuthDeps = {}) {
+export function createAuthRefreshPostHandler(
+  deps: CognitoAuthDeps & { rateLimit?: RateLimitDeps } = {},
+) {
   return async (request: NextRequest) => {
     try {
       const env = (deps.getEnv ?? getServerEnv)();
       const config = requireCognitoRuntimeConfig(env);
       verifyCsrfProtection(request, config);
+
+      await enforceRateLimit(
+        {
+          policy: { scope: "auth-refresh", limit: 20, windowSeconds: 60 },
+          key: resolveTrustedClientKey(request),
+        },
+        { ...deps.rateLimit, getEnv: () => env },
+      );
 
       const cookies = parseCookieHeader(request.headers.get("cookie"));
       const refreshToken = cookies.get(REFRESH_TOKEN_COOKIE);

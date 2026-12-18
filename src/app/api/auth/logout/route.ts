@@ -1,8 +1,12 @@
 import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import {
   AUTH_COOKIE_OPTIONS,
   buildCognitoLogoutUrl,
   getCognitoRuntimeConfig,
+  parseCookieHeader,
+  REFRESH_TOKEN_COOKIE,
+  revokeCognitoRefreshToken,
   verifyCsrfProtection,
   type CognitoAuthDeps,
 } from "@/lib/aws/cognito";
@@ -16,9 +20,19 @@ export function createAuthLogoutPostHandler(deps: CognitoAuthDeps = {}) {
 
     verifyCsrfProtection(request, config);
 
+    let revoked = false;
+    if (config) {
+      const cookies = parseCookieHeader(request.headers.get("cookie"));
+      const refreshToken = cookies.get(REFRESH_TOKEN_COOKIE);
+      if (refreshToken) {
+        revoked = await revokeCognitoRefreshToken(refreshToken, config, deps);
+      }
+    }
+
     const response = apiSuccess(
       {
         loggedOut: true,
+        revoked,
         cognitoLogoutUrl: config ? buildCognitoLogoutUrl(config) : null,
       },
       {

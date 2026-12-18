@@ -81,12 +81,17 @@ describe("SAM Template Regression Checks (infra/template.yaml)", () => {
     expect(template).toContain("CognitoDomainPrefix:");
   });
 
-  it("defines DynamoDB Streams OutboxPublisher, FogRouteOutbox, and FogRouteProcessedEvents tables", () => {
+  it("defines DynamoDB Streams OutboxPublisher, FogRouteOutbox, FogRouteProcessedEvents, and prevents FAILED stream retry loops", () => {
     expect(template).toContain("FogRouteOutboxTable:");
     expect(template).toContain("FogRouteProcessedEventsTable:");
+    expect(template).toContain("FogRouteRateLimitsTable:");
     expect(template).toContain("OutboxPublisherFunction:");
     expect(template).toContain("OutboxStreamMapping:");
     expect(template).toContain("StreamViewType: NEW_IMAGE");
+    expect(template).toContain(
+      'Pattern: \'{"eventName":["INSERT"],"dynamodb":{"NewImage":{"status":{"S":["PENDING"]}}}}\'',
+    );
+    expect(template).toContain("AccessTokenValidity: 15");
     expect(template).toContain("OutboxPublisherErrorsAlarm:");
     expect(template).toContain("OutboxPublisherThrottlesAlarm:");
     expect(template).toContain("OutboxPublisherDurationAlarm:");

@@ -107,6 +107,7 @@ describe("Amazon Cognito Authentication, JWT Verification, PKCE & CSRF Security"
     COGNITO_DOMAIN: "https://fogroute-test.auth.eu-north-1.amazoncognito.com",
     COGNITO_REDIRECT_URI: "http://localhost:3000/api/auth/callback",
     COGNITO_LOGOUT_URI: "http://localhost:3000/",
+    OAUTH_COOKIE_SECRET: "test-hmac-secret-at-least-32-bytes-long-key",
   });
 
   const accessVerifier = createCognitoAccessJwtVerifier({
@@ -249,6 +250,7 @@ describe("Amazon Cognito Authentication, JWT Verification, PKCE & CSRF Security"
   it("executes PKCE login -> OAuth callback code exchange, validates state, sets Secure HttpOnly cookies, and blocks open redirects", async () => {
     const loginHandler = createAuthLoginGetHandler({
       getEnv: () => awsCognitoEnv,
+      rateLimit: { docClient: { send: vi.fn().mockResolvedValue({}) } },
     });
 
     const loginRes = await loginHandler(
@@ -338,6 +340,7 @@ describe("Amazon Cognito Authentication, JWT Verification, PKCE & CSRF Security"
   it("rejects invalid OAuth state and failed authorization code exchange without setting auth cookies", async () => {
     const loginHandler = createAuthLoginGetHandler({
       getEnv: () => awsCognitoEnv,
+      rateLimit: { docClient: { send: vi.fn().mockResolvedValue({}) } },
     });
     const loginRes = await loginHandler(
       new NextRequest("http://localhost:3000/api/auth/login"),
@@ -439,6 +442,7 @@ describe("Amazon Cognito Authentication, JWT Verification, PKCE & CSRF Security"
       getEnv: () => awsCognitoEnv,
       accessVerifier,
       idVerifier,
+      rateLimit: { docClient: { send: vi.fn().mockResolvedValue({}) } },
       fetchFn: vi.fn().mockResolvedValue(
         new Response(
           JSON.stringify({
@@ -482,9 +486,11 @@ describe("Amazon Cognito Authentication, JWT Verification, PKCE & CSRF Security"
       extractCookiesFromResponse(refreshOk).get(ACCESS_TOKEN_COOKIE),
     ).toBe(refreshedAccess);
 
-    // Logout clears cookies and enforces CSRF
+    // Logout calls server-side /oauth2/revoke, clears cookies, and enforces CSRF
+    const revokeFetch = vi.fn().mockResolvedValue(new Response("", { status: 200 }));
     const logoutHandler = createAuthLogoutPostHandler({
       getEnv: () => awsCognitoEnv,
+      fetchFn: revokeFetch as typeof fetch,
     });
     const logoutForbidden = await logoutHandler(
       new NextRequest("http://localhost:3000/api/auth/logout", {
@@ -500,12 +506,18 @@ describe("Amazon Cognito Authentication, JWT Verification, PKCE & CSRF Security"
       new NextRequest("http://localhost:3000/api/auth/logout", {
         method: "POST",
         headers: {
-          cookie: buildCookieHeader({ [CSRF_COOKIE]: csrfToken }),
+          cookie: buildCookieHeader({
+            [CSRF_COOKIE]: csrfToken,
+            [REFRESH_TOKEN_COOKIE]: "refresh-to-revoke",
+          }),
           [CSRF_HEADER]: csrfToken,
         },
       }),
     );
     expect(logoutOk.status).toBe(200);
+    expect(revokeFetch).toHaveBeenCalledTimes(1);
+    const logoutJson = await logoutOk.json();
+    expect(logoutJson.data.revoked).toBe(true);
     const logoutHeaders = logoutOk.headers.getSetCookie();
     expect(
       logoutHeaders.some(
@@ -517,6 +529,22 @@ describe("Amazon Cognito Authentication, JWT Verification, PKCE & CSRF Security"
         (c) => c.startsWith(`${REFRESH_TOKEN_COOKIE}=;`) && c.includes("Max-Age=0"),
       ),
     ).toBe(true);
+
+    // Tampered HMAC OAuth transaction cookie is rejected with 401
+    const cbTampered = createAuthCallbackGetHandler({
+      getEnv: () => awsCognitoEnv,
+      accessVerifier,
+    });
+    const tamperedRes = await cbTampered(
+      new NextRequest("http://localhost:3000/api/auth/callback?code=abc&state=xyz", {
+        headers: {
+          cookie: buildCookieHeader({
+            [OAUTH_TX_COOKIE]: "eyJzdGF0ZSI6Inh5eiJ9.bad-hmac-signature",
+          }),
+        },
+      }),
+    );
+    expect(tamperedRes.status).toBe(401);
   });
 
   it("blocks CSRF on POST /api/journeys and enforces cross-user isolation + rejects spoofed headers/query userId", async () => {

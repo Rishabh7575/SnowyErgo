@@ -263,6 +263,29 @@ Resources:
         - AttributeName: eventKey
           KeyType: HASH
 
+  FogRouteRateLimitsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: FogRouteRateLimits
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      # Short-lived distributed rate-limit counters with TTL; PITR disabled
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAtEpoch
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: rateKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: rateKey
+          KeyType: HASH
+
   # ============================================================================
   # 2. Amazon SNS Topic & Optional Conditional Email Subscription
   # ============================================================================
@@ -609,6 +632,10 @@ Resources:
                 Resource: !GetAtt FogRouteOutboxTable.Arn
               - Effect: Allow
                 Action:
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt FogRouteRateLimitsTable.Arn
+              - Effect: Allow
+                Action:
                   - logs:CreateLogGroup
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplifygen3/${AmplifyAppName}*"
               - Effect: Allow
@@ -756,7 +783,7 @@ Resources:
         - ReportBatchItemFailures
       FilterCriteria:
         Filters:
-          - Pattern: '{"dynamodb":{"NewImage":{"status":{"S":["PENDING","FAILED"]}}}}'
+          - Pattern: '{"eventName":["INSERT"],"dynamodb":{"NewImage":{"status":{"S":["PENDING"]}}}}'
       DestinationConfig:
         OnFailure:
           Destination: !GetAtt LambdaAsyncFailureDLQ.Arn
@@ -930,8 +957,8 @@ Resources:
         AccessToken: minutes
         IdToken: minutes
         RefreshToken: days
-      AccessTokenValidity: 60
-      IdTokenValidity: 60
+      AccessTokenValidity: 15
+      IdTokenValidity: 15
       RefreshTokenValidity: 30
 
   FogRouteUserPoolDomain:
@@ -1233,6 +1260,8 @@ Outputs:
     Value: !Ref FogRouteOutboxTable
   ProcessedEventsTableName:
     Value: !Ref FogRouteProcessedEventsTable
+  RateLimitsTableName:
+    Value: !Ref FogRouteRateLimitsTable
   EventBusName:
     Value: !Ref FogRouteEventBus
   EventBusArn:

@@ -14,10 +14,15 @@ import {
 import { getServerEnv, type ServerEnv } from "@/lib/aws/env";
 import type { PublishEventDeps } from "@/lib/aws/eventbridge";
 import { trackJourneyInAws } from "@/lib/aws/journey-tracking-service";
+import {
+  enforceRateLimit,
+  type RateLimitDeps,
+} from "@/lib/aws/rate-limit";
 import { SeededWinterRailProvider } from "@/lib/providers";
 import type { Connection, JourneyLeg } from "@/lib/types";
 import { apiSuccess, withApiErrorHandling } from "@/lib/utils/api-response";
 import { ValidationError } from "@/lib/utils/errors";
+import { readJsonWithLimit } from "@/lib/utils/request-body";
 import { diffMinutes } from "@/lib/utils/timezone";
 
 const listJourneysQuerySchema = z.object({
@@ -67,6 +72,7 @@ export interface JourneysRouteDeps {
   sessionVerifier?: SessionVerifier;
   dynamo?: DynamoDeps;
   eventBridge?: PublishEventDeps;
+  rateLimit?: RateLimitDeps;
   provider?: SeededWinterRailProvider;
 }
 
@@ -265,12 +271,7 @@ export function createJourneysPostHandler(deps: JourneysRouteDeps = {}) {
     const awsStatus = getSafeAwsConfigStatus(env);
     rejectClientSuppliedUserIdentity(request);
 
-    let body: unknown;
-    try {
-      body = await request.json();
-    } catch {
-      throw new ValidationError("Request body must be valid JSON");
-    }
+    const body = await readJsonWithLimit(request, 32 * 1024);
 
     if (
       body &&
@@ -315,6 +316,16 @@ export function createJourneysPostHandler(deps: JourneysRouteDeps = {}) {
       request,
       deps.sessionVerifier,
     );
+
+    if (deps.rateLimit?.docClient || !deps.sessionVerifier) {
+      await enforceRateLimit(
+        {
+          policy: { scope: "journeys-write", limit: 20, windowSeconds: 60 },
+          key: session.userId,
+        },
+        { ...deps.rateLimit, getEnv: () => env },
+      );
+    }
 
     const provider = deps.provider ?? new SeededWinterRailProvider();
     const { legs, connections, corridorId } = await hydrateLegsAndConnections(

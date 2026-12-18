@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import type { DataSourceKind } from "@/lib/types";
-import { normalizeError, type ErrorCode } from "@/lib/utils/errors";
+import {
+  normalizeError,
+  TooManyRequestsError,
+  type ErrorCode,
+} from "@/lib/utils/errors";
 
 export interface ApiResponseMeta {
   dataSource: DataSourceKind;
@@ -68,6 +72,10 @@ export function apiError(
   } = {},
 ): NextResponse<ApiErrorBody> {
   const normalized = normalizeError(error);
+  const responseHeaders = new Headers(options.headers);
+  if (error instanceof TooManyRequestsError) {
+    responseHeaders.set("Retry-After", String(error.retryAfterSeconds));
+  }
 
   return NextResponse.json(
     {
@@ -86,7 +94,7 @@ export function apiError(
     },
     {
       status: normalized.statusCode,
-      headers: options.headers,
+      headers: responseHeaders,
     },
   );
 }

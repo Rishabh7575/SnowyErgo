@@ -1,11 +1,12 @@
 import "server-only";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 import { JwtExpiredError } from "aws-jwt-verify/error";
 import type { Jwks } from "aws-jwt-verify/jwk";
 import { z } from "zod";
 import { getServerEnv, isCognitoConfigured, type ServerEnv } from "@/lib/aws/env";
 import {
+  ConfigurationError,
   ExternalServiceError,
   ForbiddenError,
   UnauthorizedError,
@@ -255,19 +256,53 @@ export function generateCsrfToken(): string {
   return randomBytes(24).toString("base64url");
 }
 
+export function getOAuthCookieSecret(env: ServerEnv = getServerEnv()): string {
+  if (env.OAUTH_COOKIE_SECRET && env.OAUTH_COOKIE_SECRET.length >= 32) {
+    return env.OAUTH_COOKIE_SECRET;
+  }
+  throw new ConfigurationError(
+    "OAUTH_COOKIE_SECRET (>= 32 characters) must be configured for HMAC-signed OAuth transaction cookies.",
+  );
+}
+
+function signOAuthTxPayload(b64Payload: string, secret: string): string {
+  return createHmac("sha256", secret)
+    .update(b64Payload, "utf8")
+    .digest("base64url");
+}
+
 export function encodeOAuthTxPayload(
   payload: OAuthTransactionCookiePayload,
+  secret: string,
 ): string {
-  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const b64Payload = Buffer.from(JSON.stringify(payload), "utf8").toString(
+    "base64url",
+  );
+  const sig = signOAuthTxPayload(b64Payload, secret);
+  return `${b64Payload}.${sig}`;
 }
 
 export function decodeOAuthTxPayload(
-  encoded: string | undefined,
+  signedCookie: string | undefined,
+  secret: string,
   nowMs = Date.now(),
 ): OAuthTransactionCookiePayload | null {
-  if (!encoded) return null;
+  if (!signedCookie || !secret) return null;
+  const dotIndex = signedCookie.indexOf(".");
+  if (dotIndex <= 0 || dotIndex !== signedCookie.lastIndexOf(".")) {
+    return null;
+  }
+  const b64Payload = signedCookie.slice(0, dotIndex);
+  const providedSig = signedCookie.slice(dotIndex + 1);
+  if (!b64Payload || !providedSig) return null;
+
+  const expectedSig = signOAuthTxPayload(b64Payload, secret);
+  if (!timingSafeStringEqual(providedSig, expectedSig)) {
+    return null;
+  }
+
   try {
-    const rawJson = Buffer.from(encoded, "base64url").toString("utf8");
+    const rawJson = Buffer.from(b64Payload, "base64url").toString("utf8");
     const parsed = oauthTxSchema.safeParse(JSON.parse(rawJson));
     if (!parsed.success) return null;
     const ageMs = nowMs - parsed.data.issuedAt;
@@ -510,6 +545,46 @@ export async function refreshCognitoTokens(
     );
   }
   return parsed.data;
+}
+
+/**
+ * Revokes a Cognito refresh token server-side via POST /oauth2/revoke.
+ * Note: Cognito JWT access tokens remain statelessly valid until their `exp`
+ * claim expires (AccessTokenValidity: 15 minutes in infra/template.yaml).
+ */
+export async function revokeCognitoRefreshToken(
+  refreshToken: string,
+  config: CognitoRuntimeConfig,
+  deps: Pick<CognitoAuthDeps, "fetchFn"> = {},
+): Promise<boolean> {
+  const fetchFn = deps.fetchFn ?? fetch;
+  const body = new URLSearchParams({
+    token: refreshToken,
+    client_id: config.clientId,
+  });
+
+  try {
+    const response = await fetchFn(`${config.domain}/oauth2/revoke`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: body.toString(),
+      cache: "no-store",
+    });
+    return response.ok;
+  } catch {
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: "WARN",
+        service: "FogRouteCognito",
+        operation: "revokeCognitoRefreshToken",
+        message: "Upstream Cognito token revocation call failed",
+      }),
+    );
+    return false;
+  }
 }
 
 /**

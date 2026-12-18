@@ -8,6 +8,8 @@ export type ErrorCode =
   | "AUTH_NOT_CONFIGURED"
   | "NOT_FOUND"
   | "CONFLICT"
+  | "PAYLOAD_TOO_LARGE"
+  | "RATE_LIMITED"
   | "CONFIGURATION_ERROR"
   | "PERSISTENCE_NOT_CONFIGURED"
   | "EXTERNAL_SERVICE_ERROR"
@@ -112,6 +114,30 @@ export class ConflictError extends AppError {
       statusCode: 409,
       details,
     });
+  }
+}
+
+export class PayloadTooLargeError extends AppError {
+  constructor(message = "Request payload exceeds maximum allowed size") {
+    super(message, {
+      code: "PAYLOAD_TOO_LARGE",
+      statusCode: 413,
+    });
+  }
+}
+
+export class TooManyRequestsError extends AppError {
+  public readonly retryAfterSeconds: number;
+
+  constructor(
+    message = "Too many requests. Please try again shortly.",
+    retryAfterSeconds = 60,
+  ) {
+    super(message, {
+      code: "RATE_LIMITED",
+      statusCode: 429,
+    });
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 

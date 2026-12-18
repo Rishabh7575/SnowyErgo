@@ -21,10 +21,12 @@ import { logStructured, sanitizeErrorMessage } from "../shared/logger";
 
 const SERVICE = "OutboxPublisher";
 const STALE_PENDING_THRESHOLD_MS = 60_000;
+const LEASE_DURATION_SECONDS = 30;
+export const MAX_OUTBOX_ATTEMPTS = 5;
 
 export interface OutboxStreamRecordFields {
   outboxId: string;
-  status: EventDispatchStatus | string;
+  status: EventDispatchStatus | "PUBLISHING" | string;
   aggregateType: string;
   aggregateId: string;
   userId: string;
@@ -102,19 +104,138 @@ export function extractOutboxRecordFromStreamImage(
   };
 }
 
+function isValidJsonObject(raw: string): boolean {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed));
+  } catch {
+    return false;
+  }
+}
+
+async function acquireOutboxLease(
+  item: OutboxStreamRecordFields,
+  nowIso: string,
+  nowEpoch: number,
+  deps: OutboxPublisherDeps,
+): Promise<boolean> {
+  try {
+    await deps.docClient.send(
+      new UpdateCommand({
+        TableName: deps.outboxTable,
+        Key: { outboxId: item.outboxId },
+        ConditionExpression:
+          "#st = :pending OR (#st = :failed AND (attribute_not_exists(attemptCount) OR attemptCount < :maxAttempts)) OR (#st = :publishing AND (attribute_not_exists(leaseUntilEpoch) OR leaseUntilEpoch < :nowEpoch))",
+        UpdateExpression:
+          "SET #st = :publishing, leaseUntilEpoch = :leaseUntil, updatedAtIso = :now",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: {
+          ":pending": "PENDING",
+          ":failed": "FAILED",
+          ":publishing": "PUBLISHING",
+          ":maxAttempts": MAX_OUTBOX_ATTEMPTS,
+          ":nowEpoch": nowEpoch,
+          ":leaseUntil": nowEpoch + LEASE_DURATION_SECONDS,
+          ":now": nowIso,
+        },
+      }),
+    );
+    return true;
+  } catch (err) {
+    if ((err as { name?: string }).name === "ConditionalCheckFailedException") {
+      return false;
+    }
+    throw err;
+  }
+}
+
+async function markOutboxFailed(
+  outboxId: string,
+  errorSummary: string,
+  nowIso: string,
+  deps: OutboxPublisherDeps,
+  options: { permanent?: boolean } = {},
+): Promise<void> {
+  try {
+    await deps.docClient.send(
+      new UpdateCommand({
+        TableName: deps.outboxTable,
+        Key: { outboxId },
+        ConditionExpression: "#st <> :published",
+        UpdateExpression: options.permanent
+          ? "SET #st = :failed, updatedAtIso = :now, lastError = :err, attemptCount = :maxAttempts REMOVE leaseUntilEpoch"
+          : "SET #st = :failed, updatedAtIso = :now, lastError = :err, attemptCount = if_not_exists(attemptCount, :zero) + :one REMOVE leaseUntilEpoch",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: {
+          ":published": "PUBLISHED",
+          ":failed": "FAILED",
+          ":now": nowIso,
+          ":err": errorSummary.slice(0, 240),
+          ...(options.permanent
+            ? { ":maxAttempts": MAX_OUTBOX_ATTEMPTS }
+            : { ":zero": 0, ":one": 1 }),
+        },
+      }),
+    );
+  } catch (updateErr) {
+    if (
+      (updateErr as { name?: string }).name !== "ConditionalCheckFailedException"
+    ) {
+      logStructured("WARN", SERVICE, "Failed to update outbox failure state", {
+        outboxId,
+        error: sanitizeErrorMessage(updateErr),
+      });
+    }
+  }
+}
+
 async function dispatchOutboxItem(
   item: OutboxStreamRecordFields,
   deps: OutboxPublisherDeps,
-): Promise<{ published: boolean; skipped: boolean }> {
-  if (item.status !== "PENDING" && item.status !== "FAILED") {
+): Promise<{ published: boolean; skipped: boolean; poisoned?: boolean }> {
+  if (
+    item.status !== "PENDING" &&
+    item.status !== "FAILED" &&
+    item.status !== "PUBLISHING"
+  ) {
     return { published: false, skipped: true };
   }
 
-  // Claim attempt optimistically via conditional update before publishing, or ensure
-  // it hasn't already transitioned to PUBLISHED by a concurrent stream/sweep worker
-  const busName = item.eventBusName || deps.eventBusName;
-  const nowIso = new Date().toISOString();
+  if (item.attemptCount >= MAX_OUTBOX_ATTEMPTS) {
+    return { published: false, skipped: true };
+  }
 
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const nowEpoch = Math.floor(nowMs / 1000);
+
+  // Isolate malformed poison records permanently so they never cause infinite retries
+  if (!isValidJsonObject(item.detailJson)) {
+    await markOutboxFailed(
+      item.outboxId,
+      "POISON_RECORD: malformed detailJson payload",
+      nowIso,
+      deps,
+      { permanent: true },
+    );
+    logStructured("ERROR", SERVICE, "Isolated malformed poison outbox record", {
+      outboxId: item.outboxId,
+      detailType: item.detailType,
+    });
+    return { published: false, skipped: true, poisoned: true };
+  }
+
+  // Acquire exclusive conditional lease so stream & scheduled sweep never race
+  const leased = await acquireOutboxLease(item, nowIso, nowEpoch, deps);
+  if (!leased) {
+    logStructured("INFO", SERVICE, "Outbox item already claimed or published", {
+      outboxId: item.outboxId,
+      status: item.status,
+    });
+    return { published: false, skipped: true };
+  }
+
+  const busName = item.eventBusName || deps.eventBusName;
   let putRes;
   try {
     putRes = await deps.eventBridgeClient.send(
@@ -153,13 +274,11 @@ async function dispatchOutboxItem(
       new UpdateCommand({
         TableName: deps.outboxTable,
         Key: { outboxId: item.outboxId },
-        ConditionExpression: "#st = :pending OR #st = :failed",
+        ConditionExpression: "#st <> :published",
         UpdateExpression:
-          "SET #st = :published, publishedAtIso = :now, updatedAtIso = :now, eventBridgeEventId = :ebId, attemptCount = if_not_exists(attemptCount, :zero) + :one REMOVE lastError",
+          "SET #st = :published, publishedAtIso = :now, updatedAtIso = :now, eventBridgeEventId = :ebId, attemptCount = if_not_exists(attemptCount, :zero) + :one REMOVE lastError, leaseUntilEpoch",
         ExpressionAttributeNames: { "#st": "status" },
         ExpressionAttributeValues: {
-          ":pending": "PENDING",
-          ":failed": "FAILED",
           ":published": "PUBLISHED",
           ":now": nowIso,
           ":ebId": entry.EventId,
@@ -205,43 +324,6 @@ async function dispatchOutboxItem(
   return { published: true, skipped: false };
 }
 
-async function markOutboxFailed(
-  outboxId: string,
-  errorSummary: string,
-  nowIso: string,
-  deps: OutboxPublisherDeps,
-): Promise<void> {
-  try {
-    await deps.docClient.send(
-      new UpdateCommand({
-        TableName: deps.outboxTable,
-        Key: { outboxId },
-        ConditionExpression: "#st <> :published",
-        UpdateExpression:
-          "SET #st = :failed, updatedAtIso = :now, lastError = :err, attemptCount = if_not_exists(attemptCount, :zero) + :one",
-        ExpressionAttributeNames: { "#st": "status" },
-        ExpressionAttributeValues: {
-          ":published": "PUBLISHED",
-          ":failed": "FAILED",
-          ":now": nowIso,
-          ":err": errorSummary.slice(0, 240),
-          ":zero": 0,
-          ":one": 1,
-        },
-      }),
-    );
-  } catch (updateErr) {
-    if (
-      (updateErr as { name?: string }).name !== "ConditionalCheckFailedException"
-    ) {
-      logStructured("WARN", SERVICE, "Failed to update outbox failure state", {
-        outboxId,
-        error: sanitizeErrorMessage(updateErr),
-      });
-    }
-  }
-}
-
 export function createOutboxPublisherHandler(deps: OutboxPublisherDeps) {
   return async function outboxPublisher(
     event: DynamoDBStreamEvent,
@@ -252,14 +334,15 @@ export function createOutboxPublisherHandler(deps: OutboxPublisherDeps) {
       const sequenceNumber =
         record.dynamodb?.SequenceNumber ?? record.eventID ?? "unknown";
 
-      if (record.eventName !== "INSERT" && record.eventName !== "MODIFY") {
+      // Stream mapping strictly triggers on INSERT + PENDING (prevents FAILED MODIFY retry loop)
+      if (record.eventName !== "INSERT") {
         continue;
       }
 
       const item = extractOutboxRecordFromStreamImage(
         record.dynamodb?.NewImage,
       );
-      if (!item || (item.status !== "PENDING" && item.status !== "FAILED")) {
+      if (!item || item.status !== "PENDING") {
         continue;
       }
 
@@ -280,9 +363,9 @@ export function createOutboxPublisherHandler(deps: OutboxPublisherDeps) {
 }
 
 /**
- * Queries stale PENDING / FAILED outbox entries older than `staleThresholdMs`
- * via the ByStatus GSI and re-dispatches them to EventBridge. Called during
- * scheduled corridor sweeps to recover records if stream triggers were missed.
+ * Queries stale PENDING / FAILED / expired-lease PUBLISHING outbox entries
+ * older than `staleThresholdMs` via the ByStatus GSI and re-dispatches them.
+ * Bounded by MAX_OUTBOX_ATTEMPTS.
  */
 export async function sweepStalePendingOutboxEvents(
   deps: OutboxPublisherDeps,
@@ -297,7 +380,7 @@ export async function sweepStalePendingOutboxEvents(
   let published = 0;
   let failed = 0;
 
-  for (const targetStatus of ["PENDING", "FAILED"] as const) {
+  for (const targetStatus of ["PENDING", "FAILED", "PUBLISHING"] as const) {
     let lastKey: Record<string, unknown> | undefined;
     do {
       const res = await deps.docClient.send(
@@ -316,6 +399,9 @@ export async function sweepStalePendingOutboxEvents(
 
       for (const raw of (res.Items ?? []) as OutboxStreamRecordFields[]) {
         checked += 1;
+        if ((raw.attemptCount ?? 0) >= MAX_OUTBOX_ATTEMPTS) {
+          continue;
+        }
         try {
           const outcome = await dispatchOutboxItem(raw, deps);
           if (outcome.published) published += 1;

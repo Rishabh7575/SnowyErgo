@@ -45,6 +45,11 @@ const serverEnvSchema = z
       .trim()
       .min(1)
       .default("FogRouteOutbox"),
+    DYNAMODB_TABLE_RATE_LIMITS: z
+      .string()
+      .trim()
+      .min(1)
+      .default("FogRouteRateLimits"),
     DYNAMODB_ENDPOINT: optionalUrl,
     EVENTBRIDGE_BUS_NAME: z
       .string()
@@ -61,6 +66,7 @@ const serverEnvSchema = z
     COGNITO_DOMAIN: optionalUrl,
     COGNITO_REDIRECT_URI: optionalUrl,
     COGNITO_LOGOUT_URI: optionalUrl,
+    OAUTH_COOKIE_SECRET: optionalNonEmpty,
   })
   .superRefine((data, ctx) => {
     const hasKeyId = Boolean(data.AWS_ACCESS_KEY_ID);
@@ -105,6 +111,15 @@ const serverEnvSchema = z
         }
       }
     }
+
+    if (data.OAUTH_COOKIE_SECRET && data.OAUTH_COOKIE_SECRET.length < 32) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["OAUTH_COOKIE_SECRET"],
+        message:
+          "OAUTH_COOKIE_SECRET must be at least 32 characters long for HMAC-SHA256 signing.",
+      });
+    }
   });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -133,6 +148,7 @@ export function parseServerEnv(
     DYNAMODB_TABLE_NOTIFICATIONS:
       rawEnv.DYNAMODB_TABLE_NOTIFICATIONS || undefined,
     DYNAMODB_TABLE_OUTBOX: rawEnv.DYNAMODB_TABLE_OUTBOX || undefined,
+    DYNAMODB_TABLE_RATE_LIMITS: rawEnv.DYNAMODB_TABLE_RATE_LIMITS || undefined,
     DYNAMODB_ENDPOINT: rawEnv.DYNAMODB_ENDPOINT,
     EVENTBRIDGE_BUS_NAME: rawEnv.EVENTBRIDGE_BUS_NAME || undefined,
     EVENTBRIDGE_SOURCE: rawEnv.EVENTBRIDGE_SOURCE || undefined,
@@ -141,6 +157,7 @@ export function parseServerEnv(
     COGNITO_DOMAIN: rawEnv.COGNITO_DOMAIN,
     COGNITO_REDIRECT_URI: rawEnv.COGNITO_REDIRECT_URI,
     COGNITO_LOGOUT_URI: rawEnv.COGNITO_LOGOUT_URI,
+    OAUTH_COOKIE_SECRET: rawEnv.OAUTH_COOKIE_SECRET,
   });
 
   if (!result.success) {

@@ -5,6 +5,7 @@ import {
   decodeOAuthTxPayload,
   exchangeAuthorizationCode,
   generateCsrfToken,
+  getOAuthCookieSecret,
   OAUTH_TX_COOKIE,
   parseCookieHeader,
   requireCognitoRuntimeConfig,
@@ -33,6 +34,7 @@ export function createAuthCallbackGetHandler(deps: CognitoAuthDeps = {}) {
     try {
       const env = (deps.getEnv ?? getServerEnv)();
       const config = requireCognitoRuntimeConfig(env);
+      const cookieSecret = getOAuthCookieSecret(env);
 
       const sp = request.nextUrl.searchParams;
       const oauthError = sp.get("error");
@@ -53,7 +55,10 @@ export function createAuthCallbackGetHandler(deps: CognitoAuthDeps = {}) {
       }
 
       const cookies = parseCookieHeader(request.headers.get("cookie"));
-      const tx = decodeOAuthTxPayload(cookies.get(OAUTH_TX_COOKIE));
+      const tx = decodeOAuthTxPayload(
+        cookies.get(OAUTH_TX_COOKIE),
+        cookieSecret,
+      );
       if (!tx || !timingSafeStringEqual(tx.state, state)) {
         throw new UnauthorizedError(
           "Invalid or expired OAuth state parameter. Restart sign-in.",

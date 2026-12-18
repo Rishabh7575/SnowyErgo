@@ -366,7 +366,14 @@ describe("FogRoute AWS Lambda Handlers", () => {
             err.name = "ConditionalCheckFailedException";
             throw err;
           }
-          if (cmd.input.UpdateExpression?.includes("#st = :published")) {
+          if (cmd.input.UpdateExpression?.includes("#st = :publishing")) {
+            if (current === "PUBLISHED" || current === "PUBLISHING") {
+              const err = new Error("ConditionalCheckFailedException");
+              err.name = "ConditionalCheckFailedException";
+              throw err;
+            }
+            outboxStatus.set(obxId, "PUBLISHING");
+          } else if (cmd.input.UpdateExpression?.includes("#st = :published")) {
             outboxStatus.set(obxId, "PUBLISHED");
           } else {
             outboxStatus.set(obxId, "FAILED");
@@ -507,6 +514,28 @@ describe("FogRoute AWS Lambda Handlers", () => {
       { nowMs: Date.parse("2026-12-18T00:05:00.000Z") },
     );
     expect(sweepRes.published).toBe(1);
+
+    // Poison record (malformed detailJson) is isolated permanently without failing the batch
+    outboxStatus.set("obx-poison-1", "PENDING");
+    const poisonRes = await streamHandler({
+      Records: [
+        {
+          eventID: "rec-poison",
+          eventName: "INSERT",
+          dynamodb: {
+            SequenceNumber: "seq-poison",
+            NewImage: {
+              outboxId: { S: "obx-poison-1" },
+              status: { S: "PENDING" },
+              detailType: { S: "JourneyTracked" },
+              detailJson: { S: "{malformed-json" },
+            },
+          },
+        },
+      ],
+    } as unknown as DynamoDBStreamEvent);
+    expect(poisonRes.batchItemFailures).toEqual([]);
+    expect(outboxStatus.get("obx-poison-1")).toBe("FAILED");
   });
 
   it("DisruptionProcessor prevents cumulative delay double-addition, ignores out-of-order events, deduplicates atomically, and suppresses non-material updates", async () => {
